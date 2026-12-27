@@ -85,19 +85,23 @@ export function closeLoanAsLost(
   );
 }
 
-export function listLoans(query: {
-  page?: number;
-  limit?: number;
-  status?: LoanListStatus;
-  studentId?: string;
-  teacherUserId?: string;
-  q?: string;
-} = {}): Promise<PaginatedLoansResponse> {
+export function listLoans(
+  query: {
+    page?: number;
+    limit?: number;
+    status?: LoanListStatus;
+    studentId?: string;
+    teacherUserId?: string;
+    q?: string;
+  } = {},
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedLoansResponse> {
   const qs = toQueryString(query);
   return requestJson(
     `/api/v1/circulation/loans${qs}`,
     paginatedLoansResponseSchema,
     "Ödünç kayıtları yüklenemedi.",
+    options?.signal ? { signal: options.signal } : {},
   );
 }
 
@@ -113,18 +117,22 @@ export function listTeachers(query: {
   );
 }
 
-export function listReservations(query: {
-  page?: number;
-  limit?: number;
-  status?: ReservationStatus;
-  schoolMaterialId?: string;
-  studentId?: string;
-} = {}): Promise<PaginatedReservationsResponse> {
+export function listReservations(
+  query: {
+    page?: number;
+    limit?: number;
+    status?: ReservationStatus;
+    schoolMaterialId?: string;
+    studentId?: string;
+  } = {},
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedReservationsResponse> {
   const qs = toQueryString(query);
   return requestJson(
     `/api/v1/reservations${qs}`,
     paginatedReservationsResponseSchema,
     "Rezervasyon listesi yüklenemedi.",
+    options?.signal ? { signal: options.signal } : {},
   );
 }
 

@@ -56,6 +56,7 @@ function parseContentDispositionFilename(
 
 export function listStudents(
   query: Partial<StudentsListQuery> = {},
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedStudentsResponse> {
   const qs = toQueryString({
     page: query.page,
@@ -69,7 +70,7 @@ export function listStudents(
     `/api/v1/students${qs}`,
     paginatedStudentsResponseSchema,
     "Öğrenci listesi yüklenemedi.",
-    { method: "GET" },
+    { method: "GET", ...(options?.signal ? { signal: options.signal } : {}) },
   );
 }
 

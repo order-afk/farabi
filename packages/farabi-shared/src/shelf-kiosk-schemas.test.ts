@@ -3,6 +3,8 @@ import { AUDIT_ACTION_LABELS_TR, updateSchoolPolicySchema } from "./reports-sche
 import {
   batchCreateShelvesGridInputSchema,
   createShelfLocationInputSchema,
+  kioskSearchQuerySchema,
+  kioskSearchResponseSchema,
   kioskShelfResponseSchema,
   normalizeShelfCode,
   parseShelfQrPayload,
@@ -86,6 +88,45 @@ describe("shelf-kiosk-schemas", () => {
     expect(AUDIT_ACTION_LABELS_TR.SHELF_STICKERS_PDF_GENERATED).toBe(
       "Raf QR Sticker PDF Üretildi",
     );
+  });
+
+  it("parses 1-indexed kiosk search page defaults and additive response metadata", () => {
+    expect(kioskSearchQuerySchema.parse({})).toEqual({ page: 1, limit: 24 });
+    expect(kioskSearchQuerySchema.parse({ page: "4", limit: "48" })).toEqual({
+      page: 4,
+      limit: 48,
+    });
+    expect(kioskSearchQuerySchema.safeParse({ page: 0 }).success).toBe(false);
+
+    expect(
+      kioskSearchResponseSchema.parse({
+        schoolCode: "DZC-FARABI-AL",
+        items: [],
+        total: 1450,
+      }),
+    ).toEqual({
+      schoolCode: "DZC-FARABI-AL",
+      items: [],
+      total: 1450,
+    });
+
+    expect(
+      kioskSearchResponseSchema.parse({
+        schoolCode: "DZC-FARABI-AL",
+        items: [],
+        total: 1450,
+        page: 2,
+        limit: 24,
+        totalPages: 61,
+      }),
+    ).toEqual({
+      schoolCode: "DZC-FARABI-AL",
+      items: [],
+      total: 1450,
+      page: 2,
+      limit: 24,
+      totalPages: 61,
+    });
   });
 
   it("accepts only book fields and a calendar day in a kiosk shelf lookup", () => {

@@ -50,13 +50,19 @@ export async function fetchKioskOverview(
 /** Titles of the school that match the text; without a text, the newest ones. */
 export async function searchKioskMaterials(
   schoolCode: string,
-  params: { q?: string; limit?: number },
+  params: { q?: string; page?: number; limit?: number },
+  options?: { signal?: AbortSignal },
 ): Promise<KioskSearchResponse> {
   return kioskSearchResponseSchema.parse(
-    await getKioskSearch(schoolCode, {
-      q: params.q?.trim() || undefined,
-      limit: params.limit ?? 24,
-    }),
+    await getKioskSearch(
+      schoolCode,
+      {
+        q: params.q?.trim() || undefined,
+        page: params.page,
+        limit: params.limit ?? 24,
+      },
+      options?.signal,
+    ),
   );
 }
 
@@ -65,19 +71,25 @@ export async function fetchKioskShelf(
   schoolCode: string,
   shelfCode: string,
   params: { q?: string } = {},
+  options?: { signal?: AbortSignal },
 ): Promise<KioskShelfResponse> {
   return kioskShelfResponseSchema.parse(
-    await getKioskSearch(schoolCode, {
-      shelf: shelfCode,
-      q: params.q?.trim() || undefined,
-      limit: 48,
-    }),
+    await getKioskSearch(
+      schoolCode,
+      {
+        shelf: shelfCode,
+        q: params.q?.trim() || undefined,
+        limit: 48,
+      },
+      options?.signal,
+    ),
   );
 }
 
 async function getKioskSearch(
   schoolCode: string,
-  params: { q?: string; shelf?: string; limit: number },
+  params: { q?: string; shelf?: string; page?: number; limit: number },
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const qs = toQueryString(params);
   const res = await fetch(
@@ -85,6 +97,7 @@ async function getKioskSearch(
     {
       method: "GET",
       headers: { Accept: "application/json" },
+      signal,
     },
   );
   if (!res.ok) {

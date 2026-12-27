@@ -10,6 +10,7 @@ import { describeBorrower } from "../lib/loan-borrower";
 import { formatDateTr } from "../lib/date-format";
 import { DeskIcon } from "./Icons";
 import { LostLoanDialog } from "./LostLoanDialog";
+import { PaginationControls } from "./PaginationControls";
 
 const DEFAULT_LIMIT = 25;
 
@@ -63,6 +64,9 @@ export default function LoansPage({ onNavigateToCirculation }: LoansPageProps) {
       if (!isLatest()) return;
       setItems(response.items);
       setMeta(response.meta);
+      if (page > 1 && page > response.meta.totalPages) {
+        setPage(Math.max(1, response.meta.totalPages));
+      }
     } catch (err) {
       if (!isLatest()) return;
       setErrorMessage(formatApiError(err, "Ödünç kayıtları yüklenemedi."));
@@ -425,29 +429,13 @@ export default function LoansPage({ onNavigateToCirculation }: LoansPageProps) {
         </table>
       </div>
 
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between gap-2 text-sm tabular-nums">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="farabi-btn-secondary rounded px-3 py-1 text-xs font-semibold cursor-pointer"
-          >
-            Önceki
-          </button>
-          <span className="text-xs" style={{ color: "var(--farabi-text-muted)" }}>
-            Sayfa {meta.page} / {meta.totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={page >= meta.totalPages}
-            onClick={() => setPage((p) => p + 1)}
-            className="farabi-btn-secondary rounded px-3 py-1 text-xs font-semibold cursor-pointer"
-          >
-            Sonraki
-          </button>
-        </div>
-      )}
+      <PaginationControls
+        page={page}
+        totalPages={meta.totalPages}
+        onPageChange={setPage}
+        disabled={loading}
+        ariaLabel="Ödünçler sayfalama"
+      />
 
       {lostLoan && (
         <LostLoanDialog

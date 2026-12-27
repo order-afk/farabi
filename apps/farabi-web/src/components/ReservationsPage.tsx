@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   RESERVATION_STATUSES,
   RESERVATION_STATUS_LABELS_TR,
@@ -12,7 +12,9 @@ import {
   listReservations,
 } from "../lib/circulation-client";
 import { formatDateTimeTr, formatDateTr } from "../lib/date-format";
+import { isAbortError } from "../lib/pagination";
 import { DeskIcon } from "./Icons";
+import { PaginationControls } from "./PaginationControls";
 
 const DEFAULT_LIMIT = 25;
 
@@ -39,30 +41,55 @@ export default function ReservationsPage({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const latestLoadRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadReservations = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const loadId = ++latestLoadRef.current;
+    const isLatest = () =>
+      loadId === latestLoadRef.current && !controller.signal.aborted;
+
     setLoading(true);
     setErrorMessage(null);
     try {
-      const response = await listReservations({
-        page,
-        limit: DEFAULT_LIMIT,
-        status: statusFilter === "all" ? undefined : statusFilter,
-      });
+      const response = await listReservations(
+        {
+          page,
+          limit: DEFAULT_LIMIT,
+          status: statusFilter === "all" ? undefined : statusFilter,
+        },
+        { signal: controller.signal },
+      );
+      if (!isLatest()) return;
       setItems(response.items);
       setMeta(response.meta);
+      if (page > 1 && page > response.meta.totalPages) {
+        setPage(Math.max(1, response.meta.totalPages));
+      }
     } catch (err) {
+      if (!isLatest() || isAbortError(err)) return;
       setErrorMessage(
         formatApiError(err, "Rezervasyon listesi yüklenemedi."),
       );
     } finally {
-      setLoading(false);
+      if (isLatest()) {
+        setLoading(false);
+      }
     }
   }, [page, statusFilter]);
 
   useEffect(() => {
     void loadReservations();
   }, [loadReservations]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleCancel = async (reservation: ReservationDto) => {
     setBusyId(reservation.id);
@@ -349,29 +376,13 @@ export default function ReservationsPage({
         </table>
       </div>
 
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between gap-2 text-sm tabular-nums">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="farabi-btn-secondary rounded px-3 py-1 text-xs font-semibold cursor-pointer"
-          >
-            Önceki
-          </button>
-          <span className="text-xs" style={{ color: "var(--farabi-text-muted)" }}>
-            Sayfa {meta.page} / {meta.totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={page >= meta.totalPages}
-            onClick={() => setPage((p) => p + 1)}
-            className="farabi-btn-secondary rounded px-3 py-1 text-xs font-semibold cursor-pointer"
-          >
-            Sonraki
-          </button>
-        </div>
-      )}
+      <PaginationControls
+        page={page}
+        totalPages={meta.totalPages}
+        onPageChange={setPage}
+        disabled={loading}
+        ariaLabel="Rezervasyonlar sayfalama"
+      />
     </section>
   );
 }

@@ -19,10 +19,12 @@ import {
   revokeStudentCard,
   updateStudent,
 } from "../lib/students-client";
+import { isAbortError } from "../lib/pagination";
 import { triggerBrowserDownload } from "../lib/transfer-client";
 import { MoreHorizontalIcon } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
 import { OneTimeCredentials } from "./OneTimeCredentials";
+import { PaginationControls } from "./PaginationControls";
 import StudentBulkImportPanel from "./StudentBulkImportPanel";
 
 const PAGE_SIZE = 25;
@@ -119,6 +121,8 @@ export default function StudentsPage() {
   const cardActionLockRef = useRef(false);
   const pdfLockRef = useRef(false);
   const resetLockRef = useRef(false);
+  const latestLoadRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const closeResetModal = useCallback(() => {
     setResetTarget(null);
@@ -131,6 +135,7 @@ export default function StudentsPage() {
     return () => {
       // Ensure temporary credentials are cleared on unmount.
       setResetResult(null);
+      abortControllerRef.current?.abort();
     };
   }, []);
 
@@ -169,21 +174,35 @@ export default function StudentsPage() {
   }, [openMenu]);
 
   const loadStudents = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const loadId = ++latestLoadRef.current;
+    const isLatest = () =>
+      loadId === latestLoadRef.current && !controller.signal.aborted;
+
     setOpenMenu(null);
     setLoading(true);
     setErrorMessage(null);
     try {
-      const response = await listStudents({
-        page,
-        limit: PAGE_SIZE,
-        q: appliedQuery || undefined,
-        grade: gradeFilter.trim() || undefined,
-        section: sectionFilter.trim() || undefined,
-        isActive: activeFilter,
-      });
+      const response = await listStudents(
+        {
+          page,
+          limit: PAGE_SIZE,
+          q: appliedQuery || undefined,
+          grade: gradeFilter.trim() || undefined,
+          section: sectionFilter.trim() || undefined,
+          isActive: activeFilter,
+        },
+        { signal: controller.signal },
+      );
+      if (!isLatest()) return;
       setStudents(response.items);
       setTotal(response.meta.total);
       setTotalPages(response.meta.totalPages);
+      if (page > 1 && page > response.meta.totalPages) {
+        setPage(Math.max(1, response.meta.totalPages));
+      }
       if (response.gradeSections) {
         setGradeSections(response.gradeSections);
       }
@@ -201,9 +220,12 @@ export default function StudentsPage() {
         return next;
       });
     } catch (err) {
+      if (!isLatest() || isAbortError(err)) return;
       setErrorMessage(formatApiError(err, "Öğrenci listesi yüklenemedi."));
     } finally {
-      setLoading(false);
+      if (isLatest()) {
+        setLoading(false);
+      }
     }
   }, [page, appliedQuery, gradeFilter, sectionFilter, activeFilter]);
 
@@ -1175,29 +1197,14 @@ export default function StudentsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums no-print">
-        <span style={{ color: "var(--farabi-text-muted)" }}>
-          Toplam {total} öğrenci · Sayfa {page} / {Math.max(1, totalPages)}
-        </span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={page <= 1 || loading}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="farabi-btn-secondary px-3 py-1"
-          >
-            Önceki
-          </button>
-          <button
-            type="button"
-            disabled={page >= totalPages || loading}
-            onClick={() => setPage((p) => p + 1)}
-            className="farabi-btn-secondary px-3 py-1"
-          >
-            Sonraki
-          </button>
-        </div>
-      </div>
+      <PaginationControls
+        page={page}
+        totalPages={totalPages}
+        onPageChange={setPage}
+        disabled={loading}
+        summary={`Toplam ${total} öğrenci`}
+        ariaLabel="Öğrenciler sayfalama"
+      />
 
       {resetTarget && (
         <ModalDialog
