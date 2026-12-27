@@ -94,18 +94,22 @@ export function updateUnit(
 // Catalog & Materials
 // ============================================================================
 
-export function searchCatalog(params: {
-  page?: number;
-  limit?: number;
-  q?: string;
-  materialType?: string;
-  deweyCode?: string;
-}): Promise<PaginatedCatalogResponse> {
+export function searchCatalog(
+  params: {
+    page?: number;
+    limit?: number;
+    q?: string;
+    materialType?: string;
+    deweyCode?: string;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedCatalogResponse> {
   const qs = toQueryString(params);
   return requestJson(
     `/api/v1/catalog${qs}`,
     paginatedCatalogResponseSchema,
     "Katalog listesi yüklenemedi.",
+    options?.signal ? { signal: options.signal } : {},
   );
 }
 

@@ -12,10 +12,14 @@ import {
   kioskCoverUrl,
   searchKioskMaterials,
 } from "../lib/kiosk-client";
+import { isAbortError } from "../lib/pagination";
 import { BookCover } from "./BookCover";
 import { KioskShelfView } from "./KioskShelfView";
+import { PaginationControls } from "./PaginationControls";
 import { SchoolLogoBadge } from "./SchoolLogoBadge";
 import { ThemeToggle } from "./ThemeToggle";
+
+const KIOSK_PAGE_SIZE = 24;
 
 type KioskResults =
   | { kind: "titles"; data: KioskSearchResponse }
@@ -41,11 +45,13 @@ export function KioskPage({
   const [selectedShelf, setSelectedShelf] = useState<string>(
     initialShelf ? initialShelf.trim().toUpperCase() : "",
   );
+  const [page, setPage] = useState(1);
   const [results, setResults] = useState<KioskResults | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const latestSearchRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -80,40 +86,62 @@ export function KioskPage({
 
   useEffect(() => {
     if (!overview) return;
-    // An answer that arrives after another shelf or text was chosen is dropped.
-    let active = true;
+    // An answer that arrives after another shelf, query, or page was chosen is dropped.
+    const controller = new AbortController();
+    const requestId = ++latestSearchRef.current;
+    const isLatest = () =>
+      requestId === latestSearchRef.current && !controller.signal.aborted;
+
     const load = async (): Promise<KioskResults> =>
       selectedShelf
         ? {
             kind: "shelf",
-            data: await fetchKioskShelf(schoolCode, selectedShelf, {
-              q: activeQuery,
-            }),
+            data: await fetchKioskShelf(
+              schoolCode,
+              selectedShelf,
+              { q: activeQuery },
+              { signal: controller.signal },
+            ),
           }
         : {
             kind: "titles",
-            data: await searchKioskMaterials(schoolCode, { q: activeQuery }),
+            data: await searchKioskMaterials(
+              schoolCode,
+              { q: activeQuery, page, limit: KIOSK_PAGE_SIZE },
+              { signal: controller.signal },
+            ),
           };
     setSearching(true);
     setSearchError(null);
     void load()
       .then((loaded) => {
-        if (active) setResults(loaded);
+        if (!isLatest()) return;
+        setResults(loaded);
+        if (loaded.kind === "titles") {
+          const totalPages =
+            loaded.data.totalPages ??
+            (loaded.data.total === 0
+              ? 0
+              : Math.ceil(loaded.data.total / KIOSK_PAGE_SIZE));
+          if (page > 1 && page > totalPages) {
+            setPage(Math.max(1, totalPages));
+          }
+        }
       })
       .catch((err: unknown) => {
-        if (!active) return;
+        if (!isLatest() || isAbortError(err)) return;
         setResults(null);
         setSearchError(
           err instanceof Error ? err.message : "Arama sırasında bir hata oluştu.",
         );
       })
       .finally(() => {
-        if (active) setSearching(false);
+        if (isLatest()) setSearching(false);
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [overview, schoolCode, activeQuery, selectedShelf]);
+  }, [overview, schoolCode, activeQuery, selectedShelf, page]);
 
   useEffect(() => {
     if (overview && inputRef.current) {
@@ -125,6 +153,7 @@ export function KioskPage({
     event.preventDefault();
     const trimmed = queryInput.trim();
     const qrShelf = parseShelfQrPayload(trimmed);
+    setPage(1);
     if (qrShelf) {
       setSelectedShelf(qrShelf.shelfCode);
       setQueryInput("");
@@ -138,6 +167,7 @@ export function KioskPage({
     setQueryInput("");
     setActiveQuery("");
     setSelectedShelf("");
+    setPage(1);
     inputRef.current?.focus();
   };
 
@@ -286,7 +316,10 @@ export function KioskPage({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedShelf("")}
+                    onClick={() => {
+                      setSelectedShelf("");
+                      setPage(1);
+                    }}
                     data-testid="kiosk-shelf-chip-all"
                     className={`${selectedShelf === "" ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-3 py-1 text-xs font-bold cursor-pointer tabular-nums`}
                   >
@@ -298,7 +331,10 @@ export function KioskPage({
                       <button
                         key={shelf.id}
                         type="button"
-                        onClick={() => setSelectedShelf(shelf.code)}
+                        onClick={() => {
+                          setSelectedShelf(shelf.code);
+                          setPage(1);
+                        }}
                         data-testid={`kiosk-shelf-chip-${shelf.code}`}
                         className={`${active ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-3 py-1 text-xs font-bold font-mono cursor-pointer tabular-nums`}
                       >
@@ -465,6 +501,21 @@ export function KioskPage({
                   );
                 })}
               </div>
+            )}
+
+            {results?.kind === "titles" && (
+              <PaginationControls
+                page={page}
+                totalPages={
+                  results.data.totalPages ??
+                  (results.data.total === 0
+                    ? 0
+                    : Math.ceil(results.data.total / KIOSK_PAGE_SIZE))
+                }
+                onPageChange={setPage}
+                disabled={searching}
+                ariaLabel="Kiosk kitap listesi sayfalama"
+              />
             )}
           </>
         )}

@@ -537,6 +537,10 @@ export async function registerKioskRoutes(
         )
         .where(whereClause);
 
+      const total = Number(countRow?.total ?? 0);
+      const totalPages = total === 0 ? 0 : Math.ceil(total / query.limit);
+      const offset = (query.page - 1) * query.limit;
+
       const rows = await db
         .select({
           materialId: schoolMaterials.id,
@@ -554,7 +558,8 @@ export async function registerKioskRoutes(
         )
         .where(whereClause)
         .orderBy(desc(schoolMaterials.createdAt), asc(catalogRecords.title))
-        .limit(query.limit);
+        .limit(query.limit)
+        .offset(offset);
 
       const materialIds = rows.map((r) => r.materialId);
       const [countsMap, shelvesMap] = await Promise.all([
@@ -581,7 +586,10 @@ export async function registerKioskRoutes(
       const response: KioskSearchResponse = {
         schoolCode: school.code,
         items,
-        total: Number(countRow?.total ?? items.length),
+        total,
+        page: query.page,
+        limit: query.limit,
+        totalPages,
       };
 
       return reply.code(200).send(response);

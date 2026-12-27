@@ -4,6 +4,7 @@ import { formatApiError } from "../lib/api-client";
 import { listTeacherAccounts, setTeacherActive } from "../lib/teachers-client";
 import { CreateTeacherDialog } from "./CreateTeacherDialog";
 import { DeactivateTeacherDialog } from "./DeactivateTeacherDialog";
+import { PaginationControls } from "./PaginationControls";
 import { ResetTeacherPasswordDialog } from "./ResetTeacherPasswordDialog";
 
 const PAGE_SIZE = 25;
@@ -29,7 +30,7 @@ export default function TeachersPage() {
 
   const load = useCallback(async () => {
     latestLoadRef.current += 1;
-    const load = latestLoadRef.current;
+    const loadId = latestLoadRef.current;
     setLoading(true);
     try {
       const response = await listTeacherAccounts({
@@ -38,7 +39,7 @@ export default function TeachersPage() {
         q: appliedQuery || undefined,
         isActive: statusFilter,
       });
-      if (load !== latestLoadRef.current) return;
+      if (loadId !== latestLoadRef.current) return;
       setTeachers(response.items);
       setTotal(response.meta.total);
       setTotalPages(response.meta.totalPages);
@@ -47,10 +48,10 @@ export default function TeachersPage() {
         setPage(Math.max(1, response.meta.totalPages));
       }
     } catch (err) {
-      if (load !== latestLoadRef.current) return;
+      if (loadId !== latestLoadRef.current) return;
       setError(formatApiError(err, "Öğretmen listesi yüklenemedi."));
     } finally {
-      if (load === latestLoadRef.current) setLoading(false);
+      if (loadId === latestLoadRef.current) setLoading(false);
     }
   }, [page, appliedQuery, statusFilter]);
 
@@ -306,29 +307,14 @@ export default function TeachersPage() {
         </table>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums no-print">
-        <span style={{ color: "var(--farabi-text-muted)" }}>
-          Toplam {total} öğretmen · Sayfa {page} / {Math.max(1, totalPages)}
-        </span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={page <= 1 || loading}
-            onClick={() => setPage((current) => current - 1)}
-            className="farabi-btn-secondary px-3 py-1"
-          >
-            Önceki
-          </button>
-          <button
-            type="button"
-            disabled={page >= totalPages || loading}
-            onClick={() => setPage((current) => current + 1)}
-            className="farabi-btn-secondary px-3 py-1"
-          >
-            Sonraki
-          </button>
-        </div>
-      </div>
+      <PaginationControls
+        page={page}
+        totalPages={totalPages}
+        onPageChange={setPage}
+        disabled={loading}
+        summary={`Toplam ${total} öğretmen`}
+        ariaLabel="Öğretmenler sayfalama"
+      />
 
       {creating && (
         <CreateTeacherDialog

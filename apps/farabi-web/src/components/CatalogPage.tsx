@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   MATERIAL_TYPES,
   MATERIAL_TYPE_LABELS_TR,
@@ -9,9 +9,11 @@ import {
 import { createMaterial, searchCatalog } from "../lib/inventory-client";
 import { getDeweyBadgeInfo } from "../lib/dewey-badge";
 import { materialCoverUrl } from "../lib/cover-url";
+import { isAbortError } from "../lib/pagination";
 import { BookCover } from "./BookCover";
 import CameraBarcodeScannerModal from "./CameraBarcodeScannerModal";
 import { CameraIcon, SearchIcon } from "./Icons";
+import { PaginationControls } from "./PaginationControls";
 import StudentDiscoverSection from "./StudentDiscoverSection";
 
 interface CatalogPageProps {
@@ -58,31 +60,56 @@ export default function CatalogPage({
   const [cameraTarget, setCameraTarget] = useState<"search" | "isbn" | null>(
     null,
   );
+  const latestLoadRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadCatalog = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const loadId = ++latestLoadRef.current;
+    const isLatest = () =>
+      loadId === latestLoadRef.current && !controller.signal.aborted;
+
     setLoading(true);
     setErrorMessage(null);
     try {
-      const response = await searchCatalog({
-        page,
-        limit: DEFAULT_LIMIT,
-        q: appliedQuery || undefined,
-        materialType: materialType || undefined,
-      });
+      const response = await searchCatalog(
+        {
+          page,
+          limit: DEFAULT_LIMIT,
+          q: appliedQuery || undefined,
+          materialType: materialType || undefined,
+        },
+        { signal: controller.signal },
+      );
+      if (!isLatest()) return;
       setItems(response.items);
       setMeta(response.meta);
+      if (page > 1 && page > response.meta.totalPages) {
+        setPage(Math.max(1, response.meta.totalPages));
+      }
     } catch (err) {
+      if (!isLatest() || isAbortError(err)) return;
       setErrorMessage(
         err instanceof Error ? err.message : "Katalog verileri yüklenemedi.",
       );
     } finally {
-      setLoading(false);
+      if (isLatest()) {
+        setLoading(false);
+      }
     }
   }, [page, appliedQuery, materialType]);
 
   useEffect(() => {
     void loadCatalog();
   }, [loadCatalog]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -795,29 +822,14 @@ export default function CatalogPage({
         </div>
       )}
 
-      {meta.totalPages > 1 && (
-        <div className="flex items-center justify-between gap-2 mt-4 text-sm tabular-nums">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="farabi-btn-secondary rounded px-3 py-2 sm:py-1 text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-0"
-          >
-            Önceki
-          </button>
-          <span className="text-xs" style={{ color: "var(--farabi-text-muted)" }}>
-            Sayfa {meta.page} / {meta.totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={page >= meta.totalPages}
-            onClick={() => setPage((p) => p + 1)}
-            className="farabi-btn-secondary rounded px-3 py-2 sm:py-1 text-xs font-semibold cursor-pointer min-h-[44px] sm:min-h-0"
-          >
-            Sonraki
-          </button>
-        </div>
-      )}
+      <PaginationControls
+        page={page}
+        totalPages={meta.totalPages}
+        onPageChange={setPage}
+        disabled={loading}
+        ariaLabel="Katalog sayfalama"
+        className="mt-4"
+      />
       <CameraBarcodeScannerModal
         open={cameraTarget !== null}
         title={

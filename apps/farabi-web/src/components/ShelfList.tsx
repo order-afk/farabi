@@ -1,5 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { ShelfLocationDto } from "@farabi/shared";
+import { PaginationControls } from "./PaginationControls";
 
 /** The library PC cannot draw hundreds of rows with controls at once. */
 const PAGE_SIZE = 100;
@@ -181,29 +182,13 @@ export function ShelfList({
         </table>
       </div>
 
-      {pageCount > 1 && (
-        <div className="flex items-center justify-end gap-2 text-xs tabular-nums">
-          <button
-            type="button"
-            disabled={currentPage === 1}
-            onClick={() => setPage(currentPage - 1)}
-            className="farabi-btn-secondary rounded px-2.5 py-1 font-semibold cursor-pointer"
-          >
-            Önceki
-          </button>
-          <span style={{ color: "var(--farabi-text-muted)" }}>
-            {`Sayfa ${currentPage} / ${pageCount}`}
-          </span>
-          <button
-            type="button"
-            disabled={currentPage === pageCount}
-            onClick={() => setPage(currentPage + 1)}
-            className="farabi-btn-secondary rounded px-2.5 py-1 font-semibold cursor-pointer"
-          >
-            Sonraki
-          </button>
-        </div>
-      )}
+      <PaginationControls
+        page={currentPage}
+        totalPages={pageCount}
+        onPageChange={setPage}
+        disabled={loading}
+        ariaLabel="Raf listesi sayfalama"
+      />
     </div>
   );
 }

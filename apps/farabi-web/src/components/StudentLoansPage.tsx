@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   MEB_DEFAULT_SETTINGS,
   RESERVATION_STATUS_LABELS_TR,
   type LoanDetailDto,
+  type PaginatedMeta,
   type ReservationDto,
 } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
@@ -17,8 +18,10 @@ import {
   formatDateTr,
   getDueDateStatus,
 } from "../lib/date-format";
+import { isAbortError } from "../lib/pagination";
 import { BookCover } from "./BookCover";
 import { CatalogIcon } from "./Icons";
+import { PaginationControls } from "./PaginationControls";
 import { StudentSummaryStrip } from "./StudentSummaryStrip";
 
 const DEFAULT_LIMIT = 25;
@@ -34,35 +37,71 @@ export default function StudentLoansPage({
   onNavigate,
   onNavigateToCatalog,
 }: StudentLoansPageProps) {
+  const [loansPage, setLoansPage] = useState(1);
+  const [loansMeta, setLoansMeta] = useState<PaginatedMeta>({
+    page: 1,
+    limit: DEFAULT_LIMIT,
+    total: 0,
+    totalPages: 0,
+  });
   const [loans, setLoans] = useState<LoanDetailDto[]>([]);
   const [reservations, setReservations] = useState<ReservationDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const latestLoadRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const loadData = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const loadId = ++latestLoadRef.current;
+    const isLatest = () =>
+      loadId === latestLoadRef.current && !controller.signal.aborted;
+
     setLoading(true);
     setErrorMessage(null);
     try {
       const [loansRes, reservationsRes] = await Promise.all([
-        listLoans({ page: 1, limit: DEFAULT_LIMIT, status: "all" }),
-        listReservations({ page: 1, limit: DEFAULT_LIMIT }),
+        listLoans(
+          { page: loansPage, limit: DEFAULT_LIMIT, status: "all" },
+          { signal: controller.signal },
+        ),
+        listReservations(
+          { page: 1, limit: DEFAULT_LIMIT },
+          { signal: controller.signal },
+        ),
       ]);
+      if (!isLatest()) return;
       setLoans(loansRes.items);
+      setLoansMeta(loansRes.meta);
       setReservations(reservationsRes.items);
+      if (loansPage > 1 && loansPage > loansRes.meta.totalPages) {
+        setLoansPage(Math.max(1, loansRes.meta.totalPages));
+      }
     } catch (err) {
+      if (!isLatest() || isAbortError(err)) return;
       setErrorMessage(
         formatApiError(err, "Ödünç ve rezervasyon bilgileri yüklenemedi."),
       );
     } finally {
-      setLoading(false);
+      if (isLatest()) {
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [loansPage]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const handleRenew = async (loan: LoanDetailDto) => {
     setBusyId(loan.id);
@@ -172,7 +211,7 @@ export default function StudentLoansPage({
             className="text-xs font-semibold tabular-nums"
             style={{ color: "var(--farabi-text-muted)" }}
           >
-            {loans.length} kayıt
+            {loansMeta.total} kayıt
           </span>
         </div>
 
@@ -322,6 +361,13 @@ export default function StudentLoansPage({
             })}
           </ul>
         )}
+        <PaginationControls
+          page={loansPage}
+          totalPages={loansMeta.totalPages}
+          onPageChange={setLoansPage}
+          disabled={loading}
+          ariaLabel="Ödünç geçmişi sayfalama"
+        />
       </div>
 
       {/* Active Reservations List */}

@@ -309,6 +309,7 @@ export const kioskSearchQuerySchema = z.object({
     .max(SHELF_CODE_MAX_LENGTH)
     .optional()
     .transform((v) => (v && v.length > 0 ? normalizeShelfCode(v) : undefined)),
+  page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(48).default(24),
 });
 
@@ -331,6 +332,9 @@ export const kioskSearchResponseSchema = z.object({
   schoolCode: z.string(),
   items: z.array(kioskMaterialItemSchema),
   total: z.number().int().min(0),
+  page: z.number().int().min(1).optional(),
+  limit: z.number().int().min(1).max(48).optional(),
+  totalPages: z.number().int().min(0).optional(),
 });
 
 export type KioskSearchResponse = z.infer<typeof kioskSearchResponseSchema>;

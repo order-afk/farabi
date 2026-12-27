@@ -12,11 +12,13 @@ import { requestJson, toQueryString } from "./api-client";
 
 export function listTeacherAccounts(
   query: Partial<TeacherAccountsListQuery> = {},
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedTeacherAccountsResponse> {
   return requestJson(
     `/api/v1/teachers${toQueryString(query)}`,
     paginatedTeacherAccountsResponseSchema,
     "Öğretmen listesi yüklenemedi.",
+    options?.signal ? { signal: options.signal } : {},
   );
 }
 
