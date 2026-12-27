@@ -1,17 +1,16 @@
 ---
 name: test-automation
-description: Vitest unit/integration testing, Playwright Web + USB HID timing simulation, Maestro Android emulator tests, mandatory regression cases, and GitHub Actions CI quota discipline.
+description: Vitest unit/integration testing, Playwright Web + USB HID timing simulation, mandatory regression cases, and GitHub Actions CI quota discipline.
 ---
 
 # Test Automation & CI Quota Discipline
 
-This skill governs automated testing across `packages/farabi-shared`, `apps/farabi-api`, `apps/farabi-web`, and `apps/farabi-mobile`.
+This skill governs automated testing across `packages/farabi-shared`, `apps/farabi-api`, and `apps/farabi-web`.
 
 ## 1. Test Stack
 - **Vitest:** Unit tests for shared Zod schemas, barcode parsers, MEB Excel validation, and Fastify + PostgreSQL integration tests (against a real PostgreSQL 16 test database, not mocked SQL).
 - **Playwright:** End-to-end Web tests, including **USB HID scanner timing simulation** (dispatching rapid `< 50 ms` keystrokes + `Enter` to verify focus-resilient scanning without breaking normal form inputs).
   - Import `test` and `expect` from `tests/e2e/fixtures.ts`, never from `@playwright/test`: it fails a test on any Content-Security-Policy violation.
-- **Maestro:** Android UI & barcode flow tests on emulator (`tests/android/`).
 
 ## 2. Mandatory Regression Test Suite
 Before any pilot release or circulation/auth PR merge, these regression scenarios must be covered and passing:
@@ -22,9 +21,9 @@ Before any pilot release or circulation/auth PR merge, these regression scenario
 5. **Corrupted EAN-13 Handling:** Scanning an ISBN with an invalid check digit returns `unknown` from the barcode parser and never creates/matches a malformed catalog record.
 
 ## 3. GitHub Actions CI Quota Discipline
-Keep CI fast, predictable, and within free-tier GitHub Actions minutes across the 7-workflow suite:
-- **Fast PR Gates (`< 5 min`):** Every PR runs `pnpm run skills:check`, `typecheck`, `lint`, and Vitest unit/API integration tests.
-- **Path / Main / Nightly Gating:**
-  - Trigger Android Gradle builds and Maestro emulator E2E only on `apps/farabi-mobile/**` changes, merges to `main`, or nightly schedules (never on every docs/backend PR).
-  - Trigger full cross-platform Playwright E2E on `apps/farabi-web/**` / `apps/farabi-api/**` PRs or `main`.
+Keep CI fast, predictable, and within free-tier GitHub Actions minutes across the workflow suite:
+- **Required PR Gate (`web-api-ci.yml`):** Every PR runs `pnpm run skills:check`, `typecheck`, `lint`, Vitest unit/API integration tests, production build, and Playwright Chromium E2E smoke tests without a `paths` filter so required `main` ruleset checks always report.
+- **Scoped / Scheduled Workflows:**
+  - `db-migration-ci.yml` runs on database/schema/shared changes and `main`.
+  - `security-qa.yml` runs on every PR, `main`, and weekly schedule.
 - Always enforce `pnpm run skills:check` on every pull request so `.github/skills/`, `.claude/skills/`, and `.agent/skills/` never drift from `skills/`.

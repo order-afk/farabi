@@ -20,19 +20,6 @@ blob-report/
 !.env.example
 !.env.lan.example
 
-# Android / Capacitor Build Outputs & Signing Keys
-*.apk
-*.aab
-*.keystore
-*.jks
-.gradle/
-apps/farabi-mobile/android/app/build/
-apps/farabi-mobile/android/.gradle/
-apps/farabi-mobile/android/local.properties
-local.properties
-.kotlin/
-apps/farabi-android/captures/
-
 # Database Dumps & Backups
 *.sql.gz
 *.dump

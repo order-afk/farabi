@@ -19,7 +19,6 @@ This skill defines non-negotiable security and privacy controls for **FARABİ**.
   - **Access Token:** Short-lived JWT (`15m` TTL) containing `user_id`, `school_id`, and `role`.
   - **Refresh Token:** `7d` TTL, stored as a cryptographic hash in PostgreSQL, and **rotated on every refresh** (invalidate used token; revoke token family on reuse detection, except that the immediately previous token gets the same successor again for 15 seconds).
   - **Web Transport:** Deliver refresh tokens via `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookies (set `Secure` when served over HTTPS).
-  - **Mobile Transport:** Return refresh token securely to Capacitor client for native secure storage.
 - **Temporary Passwords:** Staff-issued passwords set `users.must_change_password`; `requireAuth` then allows only `auth/me` and `auth/change-password`.
 - **Rate Limiting:** Apply strict rate limiting on `/api/v1/auth/login` and `/api/v1/auth/refresh` (via `@fastify/rate-limit`) to mitigate brute-force attempts.
 
