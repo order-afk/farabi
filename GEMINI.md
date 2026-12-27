@@ -8,5 +8,5 @@ Follow `AGENTS.md` in the repository root as the authoritative project constitut
 3. `packages/farabi-shared/` — Shared TypeScript types, Zod schemas, and barcode parsers.
 
 ## Engineering Discipline
-- Before proposing a new npm dependency, verify whether the existing stack (Fastify, Drizzle, Zod, React, Tailwind, Capacitor) already covers the requirement.
+- Before proposing a new npm dependency, verify whether the existing stack (Fastify, Drizzle, Zod, React, Tailwind) already covers the requirement.
 - After modifying any file under `skills/`, run or instruct running `pnpm run skills:sync` and verify with `pnpm run skills:check`.

@@ -2,23 +2,6 @@ name: Web & API CI
 
 on:
   pull_request:
-    paths:
-      - "apps/farabi-api/**"
-      - "apps/farabi-web/**"
-      - "packages/**"
-      - "database/**"
-      - "tests/e2e/**"
-      - "playwright.config.ts"
-      - "tsconfig.e2e.json"
-      - "skills/**"
-      - "scripts/**"
-      - "docker/**"
-      - "docker-compose.lan*.yml"
-      - "eslint.config.mjs"
-      - "tsconfig.base.json"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/web-api-ci.yml"
   push:
     branches:
       - main
