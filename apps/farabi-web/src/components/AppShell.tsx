@@ -21,6 +21,7 @@ import {
   CatalogIcon,
   ClipboardCheckIcon,
   CloseIcon,
+  DamageIcon,
   DeskIcon,
   FarabiMarkIcon,
   KeyIcon,
@@ -43,6 +44,7 @@ import { SchoolLogoBadge } from "./SchoolLogoBadge";
 
 const CatalogPage = lazy(() => import("./CatalogPage"));
 const CirculationDeskPage = lazy(() => import("./CirculationDeskPage"));
+const DamageReportsPage = lazy(() => import("./DamageReportsPage"));
 const InventorySessionsPage = lazy(() => import("./InventorySessionsPage"));
 const LoansPage = lazy(() => import("./LoansPage"));
 const MaterialDetailPage = lazy(() => import("./MaterialDetailPage"));
@@ -127,6 +129,11 @@ function getNavGroupsForRole(role: UserRole): ReadonlyArray<NavGroup> {
             id: "inventory-count",
             label: "Envanter Sayımı",
             icon: ClipboardCheckIcon,
+          },
+          {
+            id: "damage-reports",
+            label: "Hasar & Onarım",
+            icon: DamageIcon,
           },
         ],
       },
@@ -235,6 +242,7 @@ export function AppShell({
   const [selectedMaterialId, setSelectedMaterialId] = useState<string | null>(
     null,
   );
+  const [damageSearchPreset, setDamageSearchPreset] = useState("");
   const [loggingOut, setLoggingOut] = useState(false);
 
   // A stalled backup must be noticed without opening the settings page. Checked again on every
@@ -337,9 +345,20 @@ export function AppShell({
     setAccountMenuOpen(false);
   };
 
+  const handleOpenDamageReports = useCallback((assetNumber?: string) => {
+    setDamageSearchPreset(assetNumber?.trim() ?? "");
+    setSelectedMaterialId(null);
+    setActiveSection("damage-reports");
+    setMobileNavOpen(false);
+    setAccountMenuOpen(false);
+  }, []);
+
   const handleNavClick = (sectionId: string) => {
     setActiveSection(sectionId);
     setSelectedMaterialId(null);
+    if (sectionId === "damage-reports") {
+      setDamageSearchPreset("");
+    }
     setMobileNavOpen(false);
     setAccountMenuOpen(false);
   };
@@ -509,12 +528,22 @@ export function AppShell({
           canMutate={canMutateInventory}
           schoolName={user.schoolName}
           onBack={() => setSelectedMaterialId(null)}
+          onOpenDamageReports={
+            canMutateInventory ? handleOpenDamageReports : undefined
+          }
         />
       );
     }
 
     if (activeSection === "circulation" && isLibrarianMode) {
-      return <CirculationDeskPage isLibraryStaff={canMutateInventory} />;
+      return (
+        <CirculationDeskPage
+          isLibraryStaff={canMutateInventory}
+          onOpenDamageReports={
+            canMutateInventory ? handleOpenDamageReports : undefined
+          }
+        />
+      );
     }
 
     if (activeSection === "scan") {
@@ -578,12 +607,26 @@ export function AppShell({
       return <InventorySessionsPage schoolName={user.schoolName} />;
     }
 
+    if (activeSection === "damage-reports" && canMutateInventory) {
+      return (
+        <DamageReportsPage
+          schoolName={user.schoolName}
+          initialSearch={damageSearchPreset}
+        />
+      );
+    }
+
     if (activeSection === "transfer" && canMutateInventory) {
       return <TransferAndLabelsPage />;
     }
 
     if (activeSection === "reports" && canMutateInventory) {
-      return <ReportsPage />;
+      return (
+        <ReportsPage
+          schoolName={user.schoolName}
+          onOpenDamageReports={() => handleOpenDamageReports()}
+        />
+      );
     }
 
     if (activeSection === "staff" && user.role === "school_admin") {

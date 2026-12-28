@@ -788,8 +788,16 @@ button:disabled {
   );
 }
 
+.print-only {
+  display: none;
+}
+
 /* Browser print layout: strip navigation chrome, preserve optical barcodes & table clarity */
 @media print {
+  .print-only {
+    display: block !important;
+  }
+
   :root,
   :root[data-surface="paper"],
   :root[data-surface="night"],

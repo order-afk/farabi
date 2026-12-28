@@ -282,4 +282,49 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
       trigger: page.getByTestId("inventory-new-session-btn"),
     });
   });
+
+  test("damage report create, inspect, and resolve dialogs on DamageReportsPage", async ({
+    page,
+  }) => {
+    await login(page, "synthetic.librarian");
+    const assetCode = `DMG-DLG-${String(Date.now()).slice(-5)}`;
+    await page.getByTestId("nav-catalog").click();
+    await page.getByTestId("new-material-button").click();
+    await page.getByTestId("material-title-input").fill("Sentetik Hasar Modal Kitabı");
+    await page.getByTestId("material-author-input").fill("Sentetik Yazar");
+    await page.getByTestId("create-material-submit").click();
+    await page.getByTestId("copy-asset-input").fill(assetCode);
+    await page.getByTestId("add-copy-submit").click();
+    await expect(page.getByTestId("copies-table")).toContainText(assetCode);
+
+    await page.getByTestId("nav-damage-reports").click();
+    await expect(page.getByTestId("damage-reports-page")).toBeVisible();
+    await checkDialog(page, {
+      name: "Yeni Hasar Kaydı Oluştur",
+      trigger: page.getByTestId("damage-new-report-btn"),
+    });
+
+    // Open a damage report so inspect and resolve dialogs can also be checked
+    await page.getByTestId("damage-new-report-btn").click();
+    await page.getByTestId("damage-create-asset-input").fill(assetCode);
+    await page
+      .getByTestId("damage-create-description")
+      .fill("Modal erişilebilirlik denetimi için sentetik hasar kaydı.");
+    await page.getByTestId("damage-create-submit").click();
+    await expect(page.getByTestId("damage-create-dialog")).toHaveCount(0);
+
+    await page.getByTestId("damage-search-input").fill(assetCode);
+    await page.getByTestId("damage-search-submit").click();
+    const row = page.getByTestId(`damage-row-${assetCode}`);
+    await expect(row).toBeVisible();
+
+    await checkDialog(page, {
+      name: "Hasar Kaydı Ayrıntısı",
+      trigger: row.getByTestId("damage-inspect-btn"),
+    });
+    await checkDialog(page, {
+      name: "Hasar Kaydını Güncelle / Çözümle",
+      trigger: row.getByTestId("damage-resolve-btn"),
+    });
+  });
 });

@@ -33,7 +33,7 @@ export async function lookupIsbn(
       pageCount: catalogRecords.pageCount,
       coverVersion: schoolMaterials.coverVersion,
       totalCopies: sql<number>`count(${copies.id})::int`,
-      availableCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available')::int`,
+      availableCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available' and ${copies.condition} = 'good')::int`,
     })
     .from(schoolMaterials)
     .innerJoin(catalogRecords, eq(catalogRecords.id, schoolMaterials.catalogRecordId))

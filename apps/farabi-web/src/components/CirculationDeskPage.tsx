@@ -43,6 +43,10 @@ type SelectedBorrower = SelectedStudent | SelectedTeacher;
 interface DeskFeedback {
   tone: "success" | "warning" | "error";
   message: string;
+  action?: {
+    label: string;
+    assetNumber: string;
+  };
 }
 
 interface SessionLogEntry {
@@ -80,10 +84,12 @@ function formatCurrentTimeTr(): string {
 interface CirculationDeskPageProps {
   /** False for student assistants: no loan lists and no lending to teachers. */
   isLibraryStaff: boolean;
+  onOpenDamageReports?: (assetNumber?: string) => void;
 }
 
 export default function CirculationDeskPage({
   isLibraryStaff,
+  onOpenDamageReports,
 }: CirculationDeskPageProps) {
   const [mode, setMode] = useState<DeskMode>("checkout");
   const [borrower, setBorrower] = useState<SelectedBorrower | null>(null);
@@ -438,6 +444,33 @@ export default function CirculationDeskPage({
             title: result.loan.materialTitle,
             detail: `Rezerve Edildi${promoted ? ` (${promoted.studentFullName})` : ""}${shelfLoc ? ` • Raf: ${shelfLoc.code}` : ""}`,
           });
+        } else if (
+          result.copy.condition === "damaged" ||
+          result.copy.condition === "under_repair"
+        ) {
+          const isRepair = result.copy.condition === "under_repair";
+          setFeedback({
+            tone: "warning",
+            message: isRepair
+              ? `İade alındı: ${result.loan.materialTitle} (${result.copy.assetNumber}) • Kondisyon: ${conditionLabel}. Hasar kaydı açıldı; kitabı onarım bölümüne ayırın.`
+              : `İade alındı: ${result.loan.materialTitle} (${result.copy.assetNumber}) • Kondisyon: ${conditionLabel}. Hasar kaydı açıldı; kitabı onarım/inceleme bölümüne ayırın.`,
+            ...(isLibraryStaff &&
+            onOpenDamageReports &&
+            result.damageReportId
+              ? {
+                  action: {
+                    label: "Hasar Kaydını Aç",
+                    assetNumber: result.copy.assetNumber,
+                  },
+                }
+              : {}),
+          });
+          appendLog({
+            type: "return",
+            assetNumber: result.copy.assetNumber,
+            title: result.loan.materialTitle,
+            detail: `${conditionLabel} • Hasar kaydı açıldı${shelfLoc ? ` • Raf: ${shelfLoc.code}` : ""}`,
+          });
         } else {
           setFeedback({
             tone: "success",
@@ -462,7 +495,7 @@ export default function CirculationDeskPage({
         setBusy(false);
       }
     },
-    [appendLog, clearMissedScan],
+    [appendLog, clearMissedScan, isLibraryStaff, onOpenDamageReports],
   );
 
   /**
@@ -867,10 +900,22 @@ export default function CirculationDeskPage({
         <div
           role={feedback.tone === "error" ? "alert" : "status"}
           data-testid="desk-feedback"
-          className="rounded border p-3 text-sm font-medium"
+          className="rounded border p-3 text-sm font-medium flex flex-wrap items-center justify-between gap-2"
           style={getFeedbackStyle(feedback.tone)}
         >
-          {feedback.message}
+          <span>{feedback.message}</span>
+          {feedback.action && onOpenDamageReports && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenDamageReports(feedback.action?.assetNumber)
+              }
+              data-testid="desk-open-damage-report-btn"
+              className="farabi-btn-secondary rounded px-2.5 py-1 text-xs font-semibold cursor-pointer shrink-0"
+            >
+              {feedback.action.label}
+            </button>
+          )}
         </div>
       )}
 

@@ -267,7 +267,7 @@ async function fetchDiscoverMaterialsByIds(
       schoolMaterialId: copies.schoolMaterialId,
       totalCopies: sql<number>`count(*)::int`.as("total_copies"),
       availableCopies:
-        sql<number>`count(*) filter (where ${copies.loanStatus} = 'available')::int`.as(
+        sql<number>`count(*) filter (where ${copies.loanStatus} = 'available' and ${copies.condition} = 'good')::int`.as(
           "available_copies",
         ),
     })

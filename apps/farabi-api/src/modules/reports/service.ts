@@ -172,7 +172,7 @@ export async function getReportsOverview(
     db
       .select({
         totalCopies: sql<number>`count(*)::int`,
-        availableCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available')::int`,
+        availableCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available' and ${copies.condition} = 'good')::int`,
         loanedCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'loaned')::int`,
         reservedCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'reserved')::int`,
         damagedOrRepairCopies: sql<number>`count(*) filter (where ${copies.condition} in ('damaged', 'under_repair'))::int`,

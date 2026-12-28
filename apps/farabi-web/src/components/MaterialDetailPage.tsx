@@ -24,6 +24,10 @@ import {
   uploadMaterialCover,
 } from "../lib/inventory-client";
 import { BookCover } from "./BookCover";
+import {
+  CreateDamageReportDialog,
+  type CreateDamageCopyPreset,
+} from "./DamageReportDialogs";
 import { EditMaterialDialog } from "./EditMaterialDialog";
 import {
   downloadLabelsPdf,
@@ -40,6 +44,7 @@ interface MaterialDetailPageProps {
   canMutate: boolean;
   schoolName: string;
   onBack: () => void;
+  onOpenDamageReports?: (assetNumber?: string) => void;
 }
 
 export default function MaterialDetailPage({
@@ -48,6 +53,7 @@ export default function MaterialDetailPage({
   canMutate,
   schoolName,
   onBack,
+  onOpenDamageReports,
 }: MaterialDetailPageProps) {
   const [material, setMaterial] = useState<MaterialDetailDto | null>(null);
   const [units, setUnits] = useState<LibraryUnitDto[]>([]);
@@ -58,6 +64,8 @@ export default function MaterialDetailPage({
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [downloadingLabels, setDownloadingLabels] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [damageTargetCopy, setDamageTargetCopy] =
+    useState<CreateDamageCopyPreset | null>(null);
 
   // Add Copy form state
   const [selectedUnitId, setSelectedUnitId] = useState("");
@@ -872,10 +880,45 @@ export default function MaterialDetailPage({
                         )}
                       </td>
                       <td className="px-3 py-2">
-                        {COPY_LOAN_STATUS_LABELS_TR[copy.loanStatus]}
+                        {copy.loanStatus === "withdrawn" ? (
+                          <span
+                            className="inline-block rounded px-2 py-0.5 text-xs font-semibold border"
+                            style={{
+                              backgroundColor: "var(--farabi-surface-subtle)",
+                              borderColor: "var(--farabi-border-strong)",
+                              color: "var(--farabi-text)",
+                            }}
+                          >
+                            {COPY_LOAN_STATUS_LABELS_TR[copy.loanStatus]}
+                          </span>
+                        ) : (
+                          COPY_LOAN_STATUS_LABELS_TR[copy.loanStatus]
+                        )}
                       </td>
                       <td className="px-3 py-2">
-                        {COPY_CONDITION_LABELS_TR[copy.condition]}
+                        {copy.condition === "damaged" ? (
+                          <span
+                            className="inline-block rounded px-2 py-0.5 text-xs font-bold"
+                            style={{
+                              backgroundColor: "var(--farabi-danger-soft)",
+                              color: "var(--farabi-danger-text)",
+                            }}
+                          >
+                            {COPY_CONDITION_LABELS_TR[copy.condition]}
+                          </span>
+                        ) : copy.condition === "under_repair" ? (
+                          <span
+                            className="inline-block rounded px-2 py-0.5 text-xs font-bold"
+                            style={{
+                              backgroundColor: "var(--farabi-gold-soft)",
+                              color: "var(--farabi-gold-text)",
+                            }}
+                          >
+                            {COPY_CONDITION_LABELS_TR[copy.condition]}
+                          </span>
+                        ) : (
+                          COPY_CONDITION_LABELS_TR[copy.condition]
+                        )}
                       </td>
                       {canMutate && (
                         <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
@@ -893,6 +936,42 @@ export default function MaterialDetailPage({
                               Bulundu
                             </button>
                           )}
+                          {copy.loanStatus === "available" &&
+                            copy.condition === "good" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionError(null);
+                                  setActionSuccess(null);
+                                  setDamageTargetCopy({
+                                    copyId: copy.id,
+                                    assetNumber: copy.assetNumber,
+                                    materialTitle: material.title,
+                                  });
+                                }}
+                                aria-label={`${copy.assetNumber} için hasar bildir`}
+                                data-testid="copy-report-damage-button"
+                                className="farabi-btn-secondary rounded px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                              >
+                                Hasar Bildir
+                              </button>
+                            )}
+                          {(copy.condition === "damaged" ||
+                            copy.condition === "under_repair") &&
+                            copy.loanStatus !== "withdrawn" &&
+                            onOpenDamageReports && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenDamageReports(copy.assetNumber)
+                                }
+                                aria-label={`${copy.assetNumber} hasar kaydını yönet`}
+                                data-testid="copy-manage-damage-button"
+                                className="farabi-btn-secondary rounded px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                              >
+                                Hasarı Yönet
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => handleSoftDeleteCopy(copy.id)}
@@ -916,6 +995,23 @@ export default function MaterialDetailPage({
           material={material}
           onCancel={() => setEditing(false)}
           onSaved={(updated) => void handleEdited(updated)}
+        />
+      )}
+
+      {damageTargetCopy && (
+        <CreateDamageReportDialog
+          presetCopy={damageTargetCopy}
+          returnFocusRef={actionResultRef}
+          onCancel={() => setDamageTargetCopy(null)}
+          onCreated={(result) => {
+            setDamageTargetCopy(null);
+            setActionError(null);
+            setActionSuccess(
+              `${result.report.assetNumber} için hasar kaydı oluşturuldu.`,
+            );
+            void loadData();
+            actionResultRef.current?.focus();
+          }}
         />
       )}
     </section>

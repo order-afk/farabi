@@ -1,6 +1,7 @@
 import {
   MAX_TEACHER_LOANS_LIMIT,
   MEB_DEFAULT_SETTINGS,
+  containsPersonalNumber,
   type CancelReservationResponse,
   type CheckoutRequestParsed,
   type CheckoutResponse,
@@ -41,6 +42,7 @@ import {
   auditLogs,
   catalogRecords,
   copies,
+  damageReports,
   libraryCards,
   libraryUnits,
   loans,
@@ -319,7 +321,7 @@ async function fetchLoanDetailById(
   };
 }
 
-async function fetchReservationDtoById(
+export async function fetchReservationDtoById(
   executor: DbExecutor,
   schoolId: string,
   reservationId: string,
@@ -590,12 +592,12 @@ export async function offerAvailableCopiesToQueueInTx(
     copies: readonly (typeof copies.$inferSelect)[];
     trigger: string;
   },
-): Promise<void> {
+): Promise<string[]> {
   const loanableMaterialIds = params.lockedMaterials
     .filter((material) => material.isLoanable && material.deletedAt === null)
     .map((material) => material.id);
   if (loanableMaterialIds.length === 0 || params.copies.length === 0) {
-    return;
+    return [];
   }
 
   // No reservation can be added while the titles are locked, so an empty queue stays empty.
@@ -610,25 +612,31 @@ export async function offerAvailableCopiesToQueueInTx(
       ),
     );
   if (queuedRows.length === 0) {
-    return;
+    return [];
   }
   const queuedMaterialIds = new Set(queuedRows.map((r) => r.schoolMaterialId));
 
   const now = await getDbNow(tx);
   const policy = await resolveSchoolPolicy(tx, params.schoolId);
+  const promotedIds: string[] = [];
   for (const copy of params.copies) {
     if (queuedMaterialIds.has(copy.schoolMaterialId)) {
-      await promoteNextWaitingOrReleaseCopyInTx(tx, {
-        schoolId: params.schoolId,
-        actorUserId: params.actorUserId,
-        copy,
-        isMaterialLoanable: true,
-        now,
-        policy,
-        trigger: params.trigger,
-      });
+      const { promotedReservationId } =
+        await promoteNextWaitingOrReleaseCopyInTx(tx, {
+          schoolId: params.schoolId,
+          actorUserId: params.actorUserId,
+          copy,
+          isMaterialLoanable: true,
+          now,
+          policy,
+          trigger: params.trigger,
+        });
+      if (promotedReservationId !== null) {
+        promotedIds.push(promotedReservationId);
+      }
     }
   }
+  return promotedIds;
 }
 
 /**
@@ -1547,6 +1555,97 @@ export async function returnCopy(
         trigger: "loan_return",
       });
 
+    // 5b. Connect damaged / under-repair returns to damage_reports atomically
+    let damageReportId: string | null = null;
+    if (
+      effectiveCondition === "damaged" ||
+      effectiveCondition === "under_repair"
+    ) {
+      const targetReportStatus =
+        effectiveCondition === "under_repair" ? "under_repair" : "open";
+      const [existingOpenReport] = await tx
+        .select({
+          id: damageReports.id,
+          status: damageReports.status,
+        })
+        .from(damageReports)
+        .where(
+          and(
+            eq(damageReports.schoolId, actor.schoolId),
+            eq(damageReports.copyId, copy.id),
+            isNull(damageReports.resolvedAt),
+          ),
+        )
+        .limit(1)
+        .for("update");
+
+      if (existingOpenReport) {
+        damageReportId = existingOpenReport.id;
+        if (
+          existingOpenReport.status === "open" &&
+          targetReportStatus === "under_repair"
+        ) {
+          await tx
+            .update(damageReports)
+            .set({ status: "under_repair", updatedAt: now })
+            .where(
+              and(
+                eq(damageReports.schoolId, actor.schoolId),
+                eq(damageReports.id, existingOpenReport.id),
+              ),
+            );
+        }
+      } else {
+        const sanitizedNote =
+          input.notes &&
+          input.notes.trim().length >= 3 &&
+          !containsPersonalNumber(input.notes)
+            ? input.notes.trim()
+            : null;
+        const description =
+          sanitizedNote ??
+          (targetReportStatus === "under_repair"
+            ? "İade sırasında onarım gerektiği bildirildi."
+            : "İade sırasında hasarlı olarak teslim alındı.");
+
+        const [createdReport] = await tx
+          .insert(damageReports)
+          .values({
+            schoolId: actor.schoolId,
+            copyId: copy.id,
+            reportedBy: actor.userId,
+            severity: "moderate",
+            damageType: "other",
+            status: targetReportStatus,
+            description,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning({ id: damageReports.id });
+
+        damageReportId = createdReport?.id ?? null;
+
+        if (damageReportId) {
+          await tx.insert(auditLogs).values({
+            schoolId: actor.schoolId,
+            actorUserId: actor.userId,
+            action: "DAMAGE_REPORT_CREATED",
+            entityType: "damage_report",
+            entityId: damageReportId,
+            metadataJson: {
+              copyId: copy.id,
+              assetNumber: copy.assetNumber,
+              schoolMaterialId: copy.schoolMaterialId,
+              severity: "moderate",
+              damageType: "other",
+              status: targetReportStatus,
+              source: "loan_return",
+            },
+          });
+        }
+      }
+    }
+
     // 6. Log LOAN_RETURN
     await tx.insert(auditLogs).values({
       schoolId: actor.schoolId,
@@ -1563,6 +1662,7 @@ export async function returnCopy(
         condition: effectiveCondition,
         nextLoanStatus,
         promotedReservationId,
+        ...(damageReportId !== null ? { damageReportId } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
       },
     });
@@ -1630,6 +1730,7 @@ export async function returnCopy(
         updatedAt: now.toISOString(),
       },
       promotedReservation,
+      damageReportId,
     };
   });
 }
