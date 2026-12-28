@@ -54,7 +54,6 @@ export default function StudentBulkImportPanel({
   const [preview, setPreview] = useState<StudentImportPreviewResponse | null>(
     null,
   );
-  const [issueCardsForNew, setIssueCardsForNew] = useState(true);
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -123,9 +122,12 @@ export default function StudentBulkImportPanel({
     try {
       const result = await commitStudentImportExcel({
         rows: actionableRows,
-        issueCardsForNew,
       });
-      const summary = `Toplu öğrenci aktarımı tamamlandı: ${result.createdCount} yeni eklendi, ${result.updatedCount} güncellendi, ${result.unchangedCount} değişmedi, ${result.cardsIssuedCount} yeni kart oluşturuldu.`;
+      const cardHint =
+        result.createdCount > 0
+          ? ' Yeni öğrencilerin kartlarını "Kartsızlara Kart Bas" ile basabilirsiniz.'
+          : "";
+      const summary = `Toplu öğrenci aktarımı tamamlandı: ${result.createdCount} yeni eklendi, ${result.updatedCount} güncellendi, ${result.unchangedCount} değişmedi.${cardHint}`;
       setPreview(null);
       setSelectedFile(null);
       if (fileInputRef.current) {
@@ -375,17 +377,7 @@ export default function StudentBulkImportPanel({
             </table>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={issueCardsForNew}
-                onChange={(e) => setIssueCardsForNew(e.target.checked)}
-                data-testid="student-import-issue-cards-checkbox"
-              />
-              <span>Yeni öğrenciler için kart kodu otomatik oluştur</span>
-            </label>
-
+          <div className="flex justify-end">
             <button
               type="button"
               disabled={actionableCount === 0 || committing}

@@ -71,7 +71,6 @@ describe("Log privacy (PostgreSQL 16)", () => {
       url: "/api/v1/students/import/commit",
       headers: authorized(),
       payload: {
-        issueCardsForNew: true,
         rows: [{ ...conflicting, gradeSection: "9/A" }],
       },
     });

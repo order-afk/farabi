@@ -457,7 +457,6 @@ export const studentImportCommitRequestSchema = z.object({
       STUDENT_IMPORT_MAX_ROWS,
       `Tek seferde en fazla ${STUDENT_IMPORT_MAX_ROWS} satır içe aktarılabilir.`,
     ),
-  issueCardsForNew: z.boolean().default(true),
 });
 
 export type StudentImportCommitRequest = z.input<
@@ -472,7 +471,6 @@ export const studentImportCommitResponseSchema = z.object({
   updatedCount: z.number().int().min(0),
   unchangedCount: z.number().int().min(0),
   skippedCount: z.number().int().min(0),
-  cardsIssuedCount: z.number().int().min(0),
 });
 
 export type StudentImportCommitResponse = z.infer<

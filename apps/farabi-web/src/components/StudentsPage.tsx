@@ -13,7 +13,6 @@ import { ApiClientError, formatApiError } from "../lib/api-client";
 import {
   bulkDeactivateStudents,
   createStudent,
-  downloadStudentCardsPdf,
   issueAndDownloadStudentCardsPdf,
   listStudents,
   revokeStudentCard,
@@ -45,7 +44,7 @@ export default function StudentsPage() {
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [gradeSections, setGradeSections] = useState<string[]>([]);
-  const [cardPdfGradeSection, setCardPdfGradeSection] = useState("");
+  const [cardGradeSection, setCardGradeSection] = useState("");
   const [showImportPanel, setShowImportPanel] = useState(false);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -72,7 +71,6 @@ export default function StudentsPage() {
 
   // Row / PDF busy indicators
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
-  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [issuingCardCodesPdf, setIssuingCardCodesPdf] = useState(false);
 
   // Reprint confirmation modal state (shown when target students already have a 6-digit card code)
@@ -113,7 +111,6 @@ export default function StudentsPage() {
   const createLockRef = useRef(false);
   const editLockRef = useRef(false);
   const cardActionLockRef = useRef(false);
-  const pdfLockRef = useRef(false);
   const issueCardCodesPdfLockRef = useRef(false);
   const bulkDeactivateLockRef = useRef(false);
   const latestLoadRef = useRef(0);
@@ -337,40 +334,6 @@ export default function StudentsPage() {
     }
   };
 
-  const handleDownloadCardsPdf = async () => {
-    if (pdfLockRef.current) {
-      return;
-    }
-    pdfLockRef.current = true;
-    setDownloadingPdf(true);
-    setErrorMessage(null);
-    try {
-      const payload =
-        selectedIds.size > 0
-          ? { studentIds: [...selectedIds] }
-          : cardPdfGradeSection
-            ? { gradeSection: cardPdfGradeSection }
-            : {
-                grade: gradeFilter.trim() || undefined,
-                section: sectionFilter.trim() || undefined,
-              };
-
-      const file = await downloadStudentCardsPdf(payload);
-      triggerBrowserDownload(file);
-      setStatusMessage(`Kart PDF dosyası indirildi: ${file.filename}`);
-    } catch (err) {
-      setErrorMessage(
-        formatApiError(
-          err,
-          "Öğrenci kütüphane kartı PDF dosyası oluşturulamadı.",
-        ),
-      );
-    } finally {
-      pdfLockRef.current = false;
-      setDownloadingPdf(false);
-    }
-  };
-
   const executeIssueCardCodesPdf = async (
     payload: IssueStudentCardsPdfRequest,
     label: string,
@@ -529,36 +492,20 @@ export default function StudentsPage() {
 
         <div className="flex flex-wrap items-center gap-2 no-print">
           <select
-            aria-label="Kart PDF sınıf/şube filtresi"
-            data-testid="students-cards-pdf-class-select"
-            value={cardPdfGradeSection}
-            onChange={(e) => setCardPdfGradeSection(e.target.value)}
+            aria-label="Kart basılacak sınıf/şube"
+            data-testid="issue-cards-class-select"
+            value={cardGradeSection}
+            onChange={(e) => setCardGradeSection(e.target.value)}
             disabled={selectedIds.size > 0}
             className="farabi-input px-2.5 py-1.5 text-sm"
           >
-            <option value="">Tüm Aktif Öğrenciler</option>
+            <option value="">Sınıf / Şube seçin</option>
             {gradeSections.map((gs) => (
               <option key={gs} value={gs}>
                 {gs}
               </option>
             ))}
           </select>
-
-          <button
-            type="button"
-            disabled={downloadingPdf}
-            onClick={() => void handleDownloadCardsPdf()}
-            data-testid="students-cards-pdf-btn"
-            className="farabi-btn-secondary px-3 py-1.5 text-sm tabular-nums"
-          >
-            {downloadingPdf
-              ? "PDF Hazırlanıyor..."
-              : selectedIds.size > 0
-                ? `Seçili Kart PDF İndir (${selectedIds.size})`
-                : cardPdfGradeSection
-                  ? `${cardPdfGradeSection} Kart PDF İndir`
-                  : "Seçili / Sınıf Kart PDF İndir"}
-          </button>
 
           <button
             type="button"
@@ -580,7 +527,7 @@ export default function StudentsPage() {
             type="button"
             disabled={
               issuingCardCodesPdf ||
-              (selectedIds.size === 0 && !cardPdfGradeSection)
+              (selectedIds.size === 0 && !cardGradeSection)
             }
             onClick={(e) => {
               issueActionButtonRef.current = e.currentTarget;
@@ -589,10 +536,10 @@ export default function StudentsPage() {
                   { mode: "selected", studentIds: [...selectedIds] },
                   `Seçili ${selectedIds.size} öğrenci`,
                 );
-              } else if (cardPdfGradeSection) {
+              } else if (cardGradeSection) {
                 void executeIssueCardCodesPdf(
-                  { mode: "class", gradeSection: cardPdfGradeSection },
-                  `${cardPdfGradeSection} sınıfı`,
+                  { mode: "class", gradeSection: cardGradeSection },
+                  `${cardGradeSection} sınıfı`,
                 );
               }
             }}
@@ -602,8 +549,8 @@ export default function StudentsPage() {
           >
             {selectedIds.size > 0
               ? `Seçili Kart Bas (${selectedIds.size})`
-              : cardPdfGradeSection
-                ? `${cardPdfGradeSection} Kart Bas`
+              : cardGradeSection
+                ? `${cardGradeSection} Kart Bas`
                 : "Sınıf / Seçili Kart Bas"}
           </button>
 
@@ -613,7 +560,7 @@ export default function StudentsPage() {
             onClick={() => {
               setBulkDeactivateError(null);
               setBulkDeactivateGradeSection(
-                cardPdfGradeSection || gradeSections[0] || "",
+                cardGradeSection || gradeSections[0] || "",
               );
               setShowBulkDeactivateModal(true);
             }}
@@ -1064,8 +1011,6 @@ export default function StudentsPage() {
             ) : (
               students.map((student) => {
                 const isBusy = busyStudentId === student.id;
-                const hasActiveCard =
-                  student.hasCardCode || student.activeCard !== null;
                 return (
                   <tr
                     key={student.id}
@@ -1108,7 +1053,7 @@ export default function StudentsPage() {
                         <span
                           className="rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap tabular-nums"
                           style={
-                            hasActiveCard
+                            student.hasCardCode
                               ? {
                                   backgroundColor: "var(--farabi-teal-soft)",
                                   color: "var(--farabi-teal-text)",
@@ -1119,10 +1064,10 @@ export default function StudentsPage() {
                                 }
                           }
                         >
-                          {student.activeCard
-                            ? `Aktif Kart (${student.activeCard.maskedToken})`
-                            : hasActiveCard
-                              ? "Aktif Kart"
+                          {student.hasCardCode
+                            ? "Aktif Kart"
+                            : student.activeCard
+                              ? "Eski Kart · Giriş kodu yok"
                               : "Kart Yok / İptal"}
                         </span>
                         {student.hasCardCode && student.cardBarcode && (
@@ -1156,7 +1101,7 @@ export default function StudentsPage() {
                           data-testid="issue-card-btn"
                           className="farabi-btn-secondary px-2.5 py-1 text-xs whitespace-nowrap"
                         >
-                          {hasActiveCard ? "Kartı Yenile & Bas" : "Kart Bas"}
+                          {student.hasCardCode ? "Kartı Yenile & Bas" : "Kart Bas"}
                         </button>
 
                         <button

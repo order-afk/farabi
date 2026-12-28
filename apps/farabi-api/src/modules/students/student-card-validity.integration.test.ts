@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type pg from "pg";
-import type { BarcodeLookupResponse, IssuedCardResponse } from "@farabi/shared";
+import type { BarcodeLookupResponse } from "@farabi/shared";
 import { buildApp } from "../../app";
 import { loadConfig } from "../../config";
 import {
@@ -23,6 +23,7 @@ import {
   TEST_STUDENT_CARD_CODE,
   loginStudentByCard,
 } from "../auth/student-login.test-util";
+import { insertOlderCard } from "./older-card.test-util";
 
 const PASSWORD = "FarabiCardValidity2026!";
 
@@ -241,15 +242,13 @@ describe("A student has at most one valid card (PostgreSQL 16)", () => {
   });
 
   it("printing a card again replaces the barcode, the code and an older frb_card_ card", async () => {
-    const old = (
-      await staff("POST", `/api/v1/students/${studentId}/cards/issue`)
-    ).json<IssuedCardResponse>();
-    expect(await deskAccepts(old.cardToken)).toBe(true);
+    const old = await insertOlderCard(db, { schoolId, studentId });
+    expect(await deskAccepts(old)).toBe(true);
 
     // No confirmation: the student has no login code yet.
     expect((await print(false)).statusCode).toBe(200);
     const first = (await barcode())!;
-    expect(await deskAccepts(old.cardToken)).toBe(false);
+    expect(await deskAccepts(old)).toBe(false);
     expect(await deskAccepts(first)).toBe(true);
 
     const session = await signIn();
@@ -266,22 +265,14 @@ describe("A student has at most one valid card (PostgreSQL 16)", () => {
     expect(await session.codeWorks()).toBe(false);
   });
 
-  it("a new frb_card_ card ends the printed one", async () => {
-    expect((await print()).statusCode).toBe(200);
-    const printed = (await barcode())!;
-    const session = await signIn();
-
-    const issued = await staff("POST", `/api/v1/students/${studentId}/cards/issue`);
-    expect(issued.statusCode).toBe(201);
-    expect(await deskAccepts(issued.json<IssuedCardResponse>().cardToken)).toBe(true);
-    expect(await deskAccepts(printed)).toBe(false);
-    expect(await session.works()).toBe(false);
-    expect(await session.codeWorks()).toBe(false);
-
+  it("cancels a card from before version 2.4.0", async () => {
+    const old = await insertOlderCard(db, { schoolId, studentId });
+    expect(await deskAccepts(old)).toBe(true);
     expect((await cancel()).json()).toEqual({
       revokedCardsCount: 1,
       cardCodeRevoked: false,
     });
+    expect(await deskAccepts(old)).toBe(false);
   });
 
   it("the card of a deactivated student stays invalid after reactivation", async () => {

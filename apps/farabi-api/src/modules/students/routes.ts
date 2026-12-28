@@ -6,8 +6,6 @@ import {
   createStudentSchema,
   issueStudentCardsPdfRequestSchema,
   revokeCardSchema,
-  studentCardsPdfQuerySchema,
-  studentCardsPdfRequestSchema,
   studentImportCommitRequestSchema,
   studentsListQuerySchema,
   updateStudentSchema,
@@ -24,11 +22,9 @@ import {
 import {
   bulkDeactivateStudentsByClass,
   createStudent,
-  generateStudentCardsPdf,
   getMyLibraryCard,
   getStudentProfile,
   issueAndGenerateStudentCardsPdf,
-  issueStudentCard,
   listStudents,
   revokeStudentCard,
   updateStudent,
@@ -235,66 +231,6 @@ export async function registerStudentRoutes(
     );
   });
 
-  // Staff: generate printable A4 student library card PDF via GET query filter
-  app.get(
-    "/api/v1/students/cards/pdf",
-    {
-      preHandler: [
-        guards.requireAuth,
-        guards.requireRole([...STAFF_ONLY_ROLES]),
-      ],
-    },
-    async (req, reply) => {
-      const query = studentCardsPdfQuerySchema.parse(req.query ?? {});
-      const { buffer, filename } = await generateStudentCardsPdf(
-        db,
-        req.auth!,
-        query,
-      );
-
-      return reply
-        .code(200)
-        .header("Content-Type", "application/pdf")
-        .header("Content-Disposition", `attachment; filename="${filename}"`)
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Cache-Control", "no-store")
-        .send(buffer);
-    },
-  );
-
-  // Staff: generate printable A4 student library card PDF (registered before :id routes)
-  app.post(
-    "/api/v1/students/cards/pdf",
-    {
-      preHandler: [
-        guards.requireAuth,
-        guards.requireRole([...STAFF_ONLY_ROLES]),
-      ],
-    },
-    async (req, reply) => {
-      const query = studentCardsPdfQuerySchema.parse(req.query ?? {});
-      const parsedBody = studentCardsPdfRequestSchema.parse(req.body ?? {});
-      const { buffer, filename } = await generateStudentCardsPdf(
-        db,
-        req.auth!,
-        {
-          ...parsedBody,
-          gradeSection: parsedBody.gradeSection ?? query.gradeSection,
-          grade: parsedBody.grade ?? query.grade,
-          section: parsedBody.section ?? query.section,
-        },
-      );
-
-      return reply
-        .code(200)
-        .header("Content-Type", "application/pdf")
-        .header("Content-Disposition", `attachment; filename="${filename}"`)
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Cache-Control", "no-store")
-        .send(buffer);
-    },
-  );
-
   // Staff: transactionally issue/rotate 6-digit card codes and stream A4 2x5 vector Code 128 PDF
   app.post(
     "/api/v1/students/cards/issue-pdf",
@@ -370,26 +306,6 @@ export async function registerStudentRoutes(
       const body = updateStudentSchema.parse(req.body);
       const result = await updateStudent(db, req.auth!, studentId, body);
       return reply.code(200).send(result);
-    },
-  );
-
-  // Staff: atomically issue or rotate a student's library card
-  app.post(
-    "/api/v1/students/:id/cards/issue",
-    {
-      preHandler: [
-        guards.requireAuth,
-        guards.requireRole([...STAFF_ONLY_ROLES]),
-      ],
-    },
-    async (req, reply) => {
-      const params = req.params as { id: string };
-      const studentId = parseUuidParam(params.id, "öğrenci");
-      const result = await issueStudentCard(db, req.auth!, studentId);
-      return reply
-        .code(201)
-        .header("Cache-Control", "no-store")
-        .send(result);
     },
   );
 
