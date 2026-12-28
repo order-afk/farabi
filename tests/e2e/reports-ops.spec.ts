@@ -101,6 +101,7 @@ test.describe("FARABİ Reports, Policy Settings & Safe Backup E2E", () => {
     const panel = page.getByTestId("server-backup-status");
     await expect(panel).toContainText("Sunucu yedeği gecikti");
     await expect(panel).toContainText("5 gün önce");
+    await expect(panel).toContainText("bash scripts/ops/backup-db.sh");
 
     await answerWith({
       status: "fresh",

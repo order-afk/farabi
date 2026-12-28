@@ -75,8 +75,10 @@ function ServerBackupStatus({ backup }: { backup: BackupStatusResponse }) {
       )}
       {!isFresh && (
         <p>
-          Sunucudaki zamanlanmış yedeklemeyi ve{" "}
-          <code>backups/farabi-backup.log</code> dosyasını kontrol edin.
+          Yedek, sunucunun açıldığı her gün kendiliğinden alınır. Sunucu açık
+          olduğu hâlde bu uyarı sürüyorsa sunucuda{" "}
+          <code>bash scripts/ops/backup-db.sh</code> komutunu çalıştırın; yedeği
+          hemen alır, alamazsa nedenini yazar.
         </p>
       )}
     </section>

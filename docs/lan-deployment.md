@@ -11,8 +11,9 @@ All services run inside a single isolated Docker bridge network (`farabi_interna
 | `postgres` | `postgres:16-alpine` | `512m` | Low-RAM tuning (`shared_buffers=128MB`, `effective_cache_size=256MB`, `work_mem=4MB`, `maintenance_work_mem=32MB`, `max_connections=40`), persistent volume `farabi_pgdata` |
 | `farabi-api` | `node:22-alpine` | `512m` | Runs as non-root `node` user, `NODE_OPTIONS=--max-old-space-size=384`, bundles offline Turkish `DejaVuSans` fonts for PDF labels & cards |
 | `farabi-web` | `nginx:1.27-alpine` | `128m` | Serves static Vite bundle with gzip & immutable caching, reverse-proxies `/api/` with `client_max_body_size 10m` for MEB Excel uploads |
+| `farabi-backup` | `postgres:16-alpine` | `128m` | Takes the daily backup and sleeps in between (about 5 MB) |
 
-**Total hard cap:** `~1.15 GB` RAM (well within a 3–4 GB school PC).
+**Total hard cap:** `~1.3 GB` RAM (well within a 3–4 GB school PC).
 
 ## 1. Prerequisites (Pardus 23 / Debian 12)
 
@@ -167,7 +168,18 @@ Logs hold no student names, school numbers, search text or card tokens. Docker k
 
 ## 5. Automated Daily Backups (14-Day Rotation)
 
-Run a manual backup at any time:
+The `farabi-backup` container takes a backup every day by itself; there is nothing to schedule. It starts and stops together with FARABİ:
+- On a server that is switched off at night, it makes the backup as soon as the server has started, before the first loan of the day.
+- On a server that is always on, it makes the backup within an hour after midnight.
+- If a backup fails, it tries again an hour later.
+
+`setup-pardus.sh` waits for the first automatic backup and prints a warning if there is none after a minute. To see what the container did:
+
+```bash
+docker compose -f docker-compose.lan.yml --env-file .env.lan logs farabi-backup
+```
+
+To take a backup at any other time, for example before a large import:
 
 ```bash
 bash scripts/ops/backup-db.sh
@@ -177,19 +189,13 @@ Backups are saved under `./backups/` (`chmod 700`) as:
 - `farabi-db-YYYY-MM-DD_HHMMSS.dump` (`chmod 600`, PostgreSQL custom format verified with `pg_restore --list`)
 - `farabi-db-YYYY-MM-DD_HHMMSS.dump.sha256` (integrity checksum)
 
-Files older than `BACKUP_RETENTION_DAYS` (default `14`) are automatically pruned, including the backups taken before an upgrade or a restore. Only this command and the scheduled one prune.
+They belong to the user who owns the `backups` folder, which is the one who first ran `setup-pardus.sh`. Files older than `BACKUP_RETENTION_DAYS` (default `14`) are automatically pruned by the daily and the manual backups, including the backups taken before an upgrade or a restore.
 
-To schedule weekday backups at 17:00, open `crontab -e` and add this single line:
-
-```cron
-0 17 * * 1-5 cd /path/to/Farabi && mkdir -p backups && /usr/bin/env bash scripts/ops/backup-db.sh >> backups/farabi-backup.log 2>&1
-```
-
-Replace `/path/to/Farabi` with your project folder. Add the entry to the crontab of the user who runs FARABİ (a member of the `docker` group); `root` is not needed. The log is written to `backups/farabi-backup.log` inside the project. Check it after the first scheduled run: a successful backup logs `Yedekleme tamamlandı`.
+> Versions up to 2.4.0 needed a line with `backup-db.sh` in `crontab`. It is no longer needed: remove it with `crontab -e`. If it stays, the server merely makes a second backup on those days.
 
 ### Checking That Backups Still Run
 
-School administrators see the date and age of the last backup at the top of **Ayarlar & Yedek**. When there is no recorded backup, or the last one is more than 75 hours old, a `!` also appears next to that menu item on every page. The limit allows for the weekend between Friday's and Monday's backup, so one missed weekday shows up after about three days, and holidays longer than a weekend trigger it too.
+School administrators see the date and age of the last backup at the top of **Ayarlar & Yedek**. When there is no recorded backup, or the last one is more than 75 hours old, a `!` also appears next to that menu item on every page. The limit allows for a weekend on which the server is off, so a problem shows up after about three days, and holidays longer than a weekend trigger it too. After a holiday the warning goes away by itself with the first backup.
 
 The record is written after the backup file has been verified. It does not notice when backup files are deleted or the disk fails later, so keep the weekly USB copy.
 

@@ -104,6 +104,42 @@ services:
       retries: 5
       start_period: 5s
 
+  # The day's backup: right after the first start of a day, so that it also works on a server that is
+  # switched off at night, or within an hour after midnight on one that is not. Runs as the owner of
+  # the backups folder, who has to be able to copy and delete the files.
+  farabi-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    init: true
+    logging: *default-logging
+    mem_limit: 128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      FARABI_BACKUP_CONTAINER: "1"
+      TZ: ${TZ:-Europe/Istanbul}
+      PGHOST: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-farabi}
+      POSTGRES_USER: ${POSTGRES_USER:-farabi}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      - ./scripts/ops:/ops:ro
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        exec gosu "$$(stat -c '%u:%g' /backups)" bash -c '
+          while :; do
+            until pg_isready -q -U "$$POSTGRES_USER"; do sleep 5; done
+            bash /ops/backup-db.sh --gunluk
+            sleep 3600
+          done'
+    networks:
+      - farabi_internal
+
 networks:
   farabi_internal:
     driver: bridge

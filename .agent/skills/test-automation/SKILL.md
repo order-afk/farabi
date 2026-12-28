@@ -25,5 +25,6 @@ Keep CI fast, predictable, and within free-tier GitHub Actions minutes across th
 - **Required PR Gate (`web-api-ci.yml`):** Every PR runs `pnpm run skills:check`, `typecheck`, `lint`, Vitest unit/API integration tests, production build, and Playwright Chromium E2E smoke tests without a `paths` filter so required `main` ruleset checks always report.
 - **Scoped / Scheduled Workflows:**
   - `db-migration-ci.yml` runs on database/schema/shared changes and `main`.
+  - `lan-stack-smoke.yml` installs the Docker stack with the official images, takes the daily backup and restores one; it runs on changes to `docker/`, `docker-compose.lan*.yml` and `scripts/ops/`.
   - `security-qa.yml` runs on every PR, `main`, and weekly schedule.
 - Always enforce `pnpm run skills:check` on every pull request so `.github/skills/`, `.claude/skills/`, and `.agent/skills/` never drift from `skills/`.

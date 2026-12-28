@@ -15,7 +15,7 @@ Türkçe | [English](README.en.md)
 ### 64 MB VRAM ve Çevrimdışı Öncelikli Arayüz
 - **Harici bağımlılık yok:** Arayüzde dış CDN, harici yazı tipi, `backdrop-filter` veya sürekli `@keyframes` animasyonu kullanılmaz.
 - **3 Yüzey × 8 Vurgu Tema Motoru:** `Kağıt` (varsayılan, `#f7f3eb`), `Gece` (`#15171c`) ve `AMOLED` (`#000000`) yüzeylerinin tamamı 8 vurgu rengiyle (varsayılan `Kiremit`, `#a34323`) 24/24 WCAG AA (≥ 4.5:1) kontrast sağlar; barkod alanlarında beyaz sessiz bölge koruması korunur.
-- **Düşük bellek bütçesi:** Okul yerel ağı Docker yığını (PostgreSQL 16 + Fastify API + Nginx) toplam `~1,15 GB` RAM sınırıyla çalışır; sayfa yanıtları kapak görsellerini ayrı önbellekli uç noktadan yükler.
+- **Düşük bellek bütçesi:** Okul yerel ağı Docker yığını (PostgreSQL 16 + Fastify API + Nginx + günlük yedek) toplam `~1,3 GB` RAM sınırıyla çalışır; sayfa yanıtları kapak görsellerini ayrı önbellekli uç noktadan yükler.
 
 ### Sıfır Kişisel Verili Teneffüs Raf Bulucu (Kiosk)
 - Oturum açmadan (`/?kiosk=<OKUL_KODU>&shelf=<RAF>`) teneffüs bilgisayarı veya raf QR kodu üzerinden çalışır; okul yöneticisi dilediğinde tek anahtarla kapatabilir.
@@ -71,7 +71,7 @@ Düşük RAM tüketimli Docker Compose yığınını (`Nginx :8080`, dahili `Pos
 bash scripts/ops/setup-pardus.sh
 ```
 
-Ön koşullar, ilk okul yöneticisinin oluşturulması (`create-school-admin`), unutulan yönetici parolası (`reset-admin-password`), güvenlik duvarı kuralları, 14 günlük dönen `pg_dump` / `restore-db.sh` yedekleme-geri yükleme akışı ve isteğe bağlı yerel ağ HTTPS/TLS (`--with-tls`) kurulumu için [docs/lan-deployment.md](docs/lan-deployment.md) belgesine bakın.
+Ön koşullar, ilk okul yöneticisinin oluşturulması (`create-school-admin`), unutulan yönetici parolası (`reset-admin-password`), güvenlik duvarı kuralları, her gün kendiliğinden alınan ve 14 gün saklanan `pg_dump` yedekleri, geri yükleme (`restore-db.sh`) ve isteğe bağlı yerel ağ HTTPS/TLS (`--with-tls`) kurulumu için [docs/lan-deployment.md](docs/lan-deployment.md) belgesine bakın.
 
 ### Yerel Geliştirme Ortamı
 Gereksinimler: Node.js `>= 22`, `pnpm >= 9.15.0` ve Docker Compose (veya yerel PostgreSQL 16).

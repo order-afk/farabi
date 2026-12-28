@@ -1,0 +1,32 @@
+name: LAN Stack Smoke Test
+
+# Runs the installation that schools use, with the official images. Not a required check, because it
+# only runs when a file of the installation changes.
+on:
+  pull_request:
+    paths:
+      - "docker/**"
+      - "docker-compose.lan*.yml"
+      - ".dockerignore"
+      - "scripts/ops/**"
+      - ".github/workflows/lan-stack-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Install, back up and restore
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Verify the LAN stack
+        run: bash scripts/ops/verify-lan-stack.sh
