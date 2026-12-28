@@ -420,7 +420,9 @@ export async function registerCatalogRoutes(
         const catalogPatch: Partial<typeof catalogRecords.$inferInsert> = {};
         if (body.isbn !== undefined) catalogPatch.isbn = body.isbn;
         if (body.title !== undefined) catalogPatch.title = body.title;
-        if (body.author !== undefined) catalogPatch.author = body.author;
+        if (body.author !== undefined) {
+          catalogPatch.author = body.author === "" ? null : body.author;
+        }
         if (body.publisher !== undefined) {
           catalogPatch.publisher =
             body.publisher === "" ? null : body.publisher;

@@ -23,7 +23,7 @@ Türkçe | [English](README.en.md)
 - Ödünçteki kitaplarda yalnızca tahmini dönüş tarihi (`GG.AA.YYYY`) gösterilir; ödünç alan kişi, öğrenci numarası veya bağış notu API yanıtına eklenmez. Kiosk açıldığında tarayıcıdaki mevcut personel/öğrenci oturumu sunucu onayıyla kapatılır.
 
 ### Gerçek Okul Kütüphanesi İş Akışları
-- **`Materyal != Nüsha` ayrımı:** Bibliyografik kayıtlar ile fiziksel demirbaş nüshaları ayrı tutulur; ödünç, iade, raf atama ve hasar kayıtları her zaman nüsha (`copy_id`) üzerinden işlenir.
+- **`Materyal != Nüsha` ayrımı:** Bibliyografik kayıtlar ile fiziksel demirbaş nüshaları ayrı tutulur; ödünç, iade, raf atama ve hasar kayıtları her zaman nüsha (`copy_id`) üzerinden işlenir. Eser bilgileri `Bilgileri Düzenle` ile sonradan düzeltilir, eksik ISBN okutularak eklenir.
 - **Barkod ve dolaşım masası:** USB HID klavye-barkod okuyucularla 2 okutmalı ödünç verme, 1 okutmalı iade, süre uzatma, FIFO rezervasyon kuyruğu, kayıp ödünç kapatma/bulundu işlemi, öğretmen hesapları ve ayrı öğretmen ödünç limiti (`maxTeacherLoans`). İsteğe bağlı yerel ağ HTTPS (`--with-tls`) ile çevrimdışı kamera tarama (Code 128, EAN-13/EAN-8).
 - **Fiziksel raf düzeni ve çevrimdışı etiketler:** `Birimler` ekranında `A1`–`D4` toplu raf dizisi oluşturma, toplu aktif/pasif/taşıma/silme ve saf TypeScript ISO/IEC 18004 vektör QR raf etiketi (A4 3×5 PDF). Ayrıca dahili `DejaVuSans` Türkçe yazı tipleriyle A4 Code 128 kitap etiketi PDF üretimi.
 - **Basılı öğrenci kartları:** `Öğrenciler` ekranından kartsız öğrenciler, bir sınıf veya seçilen öğrenciler için A4 sayfada 10 kart (2×5); her kartta masada okutulan rastgele Code 128 barkod ve portala giriş için 6 haneli kart kodu bulunur. Öğrencinin aynı anda tek geçerli kartı olur.

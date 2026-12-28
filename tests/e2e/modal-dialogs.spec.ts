@@ -164,6 +164,16 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
     });
   });
 
+  test("correcting a title", async ({ page }) => {
+    await login(page, "synthetic.librarian");
+    await page.getByTestId("nav-catalog").click();
+    await page.getByTestId("material-detail-button").first().click();
+    await checkDialog(page, {
+      name: "Eser Bilgilerini Düzenle",
+      trigger: page.getByTestId("edit-material-button"),
+    });
+  });
+
   test("staff accounts: new, password reset and deactivation", async ({ page }) => {
     await login(page, "synthetic.school.admin");
     await page.getByTestId("nav-staff").click();

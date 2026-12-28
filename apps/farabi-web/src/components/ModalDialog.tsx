@@ -10,6 +10,9 @@ import {
 /** Open dialogs, topmost last. Only the topmost one reacts to the keyboard. */
 const openPanels: HTMLElement[] = [];
 
+/** The page behind an open dialog must not react to a barcode that is scanned meanwhile. */
+export const isDialogOpen = () => openPanels.length > 0;
+
 const FOCUSABLE =
   'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]';
 

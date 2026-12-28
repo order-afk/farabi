@@ -357,8 +357,8 @@ export const updateMaterialSchema = z
     author: z
       .string({ error: "Yazar alanı metin olmalıdır." })
       .trim()
-      .min(1, "Yazar alanı boş olamaz.")
       .max(300, "Yazar alanı en fazla 300 karakter olabilir.")
+      .nullable()
       .optional(),
     publisher: z
       .string({ error: "Yayınevi alanı metin olmalıdır." })
@@ -414,7 +414,7 @@ export const updateMaterialSchema = z
     { message: "Güncellenecek en az bir alan belirtilmelidir." },
   );
 
-export type UpdateMaterialInput = z.infer<typeof updateMaterialSchema>;
+export type UpdateMaterialInput = z.input<typeof updateMaterialSchema>;
 
 export const materialSummaryDtoSchema = z.object({
   schoolMaterialId: z.string().uuid(),

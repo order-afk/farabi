@@ -15,6 +15,7 @@ import { useBarcodeScanner } from "../hooks/useBarcodeScanner";
 import { lookupBarcode } from "../lib/inventory-client";
 import CameraBarcodeScannerModal from "./CameraBarcodeScannerModal";
 import { CameraIcon, CloseIcon, SearchIcon } from "./Icons";
+import { isDialogOpen } from "./ModalDialog";
 
 interface BarcodeLookupBarProps {
   /** Omitted when the user may not open material details. */
@@ -88,6 +89,7 @@ export function BarcodeLookupBar({
   useBarcodeScanner({
     enabled: enabled && !cameraOpen,
     onScan: (scannedCode) => {
+      if (isDialogOpen()) return;
       setCodeInput(scannedCode);
       void runLookup(scannedCode);
     },

@@ -6,6 +6,7 @@ import {
   MATERIAL_TYPE_LABELS_TR,
   type LibraryUnitDto,
   type MaterialDetailDto,
+  type MaterialSummaryDto,
   type ShelfLocationDto,
 } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
@@ -23,6 +24,7 @@ import {
   uploadMaterialCover,
 } from "../lib/inventory-client";
 import { BookCover } from "./BookCover";
+import { EditMaterialDialog } from "./EditMaterialDialog";
 import {
   downloadLabelsPdf,
   triggerBrowserDownload,
@@ -55,6 +57,7 @@ export default function MaterialDetailPage({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [downloadingLabels, setDownloadingLabels] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   // Add Copy form state
   const [selectedUnitId, setSelectedUnitId] = useState("");
@@ -289,6 +292,15 @@ export default function MaterialDetailPage({
     }
   };
 
+  const handleEdited = async (updated: MaterialSummaryDto) => {
+    setEditing(false);
+    setMaterial((prev) => (prev ? { ...prev, ...updated } : prev));
+    setActionSuccess("Eser bilgileri güncellendi.");
+    // The server may now look for a cover, which only the details say.
+    const latest = await getMaterialDetail(schoolMaterialId).catch(() => null);
+    if (latest) setMaterial(latest);
+  };
+
   if (loading) {
     return (
       <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
@@ -340,6 +352,18 @@ export default function MaterialDetailPage({
         </button>
         {canMutate && (
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setActionSuccess(null);
+                setEditing(true);
+              }}
+              data-testid="edit-material-button"
+              className="farabi-btn-primary rounded px-3 py-1 text-xs font-semibold cursor-pointer"
+            >
+              Bilgileri Düzenle
+            </button>
             <button
               type="button"
               onClick={handleDownloadMaterialLabels}
@@ -885,6 +909,14 @@ export default function MaterialDetailPage({
             </table>
           </div>
         </div>
+      )}
+
+      {editing && (
+        <EditMaterialDialog
+          material={material}
+          onCancel={() => setEditing(false)}
+          onSaved={(updated) => void handleEdited(updated)}
+        />
       )}
     </section>
   );

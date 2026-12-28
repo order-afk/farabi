@@ -3,14 +3,15 @@ import {
   MATERIAL_TYPES,
   MATERIAL_TYPE_LABELS_TR,
   type MaterialSummaryDto,
-  type MaterialType,
   type PaginatedMeta,
 } from "@farabi/shared";
 import { createMaterial, searchCatalog } from "../lib/inventory-client";
 import { getDeweyBadgeInfo } from "../lib/dewey-badge";
+import { EMPTY_MATERIAL_FORM, newMaterialInput } from "../lib/material-form";
 import { isAbortError } from "../lib/pagination";
 import CameraBarcodeScannerModal from "./CameraBarcodeScannerModal";
 import { CameraIcon, SearchIcon } from "./Icons";
+import { MaterialFields } from "./MaterialFields";
 import { PaginationControls } from "./PaginationControls";
 
 interface CatalogPageProps {
@@ -41,15 +42,7 @@ export default function CatalogPage({
 
   // Create Material form state (Librarian / School Admin only)
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newAuthor, setNewAuthor] = useState("");
-  const [newIsbn, setNewIsbn] = useState("");
-  const [newPublisher, setNewPublisher] = useState("");
-  const [newYear, setNewYear] = useState("");
-  const [newEdition, setNewEdition] = useState("");
-  const [newDewey, setNewDewey] = useState("");
-  const [newPageCount, setNewPageCount] = useState("");
-  const [newMaterialType, setNewMaterialType] = useState<MaterialType>("book");
+  const [newMaterial, setNewMaterial] = useState(EMPTY_MATERIAL_FORM);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [cameraTarget, setCameraTarget] = useState<"search" | "isbn" | null>(
@@ -117,29 +110,8 @@ export default function CatalogPage({
     setCreating(true);
     setCreateError(null);
     try {
-      const created = await createMaterial({
-        title: newTitle.trim(),
-        author: newAuthor.trim(),
-        isbn: newIsbn.trim() || undefined,
-        publisher: newPublisher.trim() || undefined,
-        publicationYear: newYear.trim() ? Number(newYear.trim()) : undefined,
-        editionNumber: newEdition.trim()
-          ? Number(newEdition.trim())
-          : undefined,
-        deweyCode: newDewey.trim() || undefined,
-        pageCount: newPageCount.trim() ? Number(newPageCount.trim()) : undefined,
-        materialType: newMaterialType,
-        language: "tr",
-      });
-      setNewTitle("");
-      setNewAuthor("");
-      setNewIsbn("");
-      setNewPublisher("");
-      setNewYear("");
-      setNewEdition("");
-      setNewDewey("");
-      setNewPageCount("");
-      setNewMaterialType("book");
+      const created = await createMaterial(newMaterialInput(newMaterial));
+      setNewMaterial(EMPTY_MATERIAL_FORM);
       setShowCreateForm(false);
       setPage(1);
       await loadCatalog();
@@ -200,184 +172,12 @@ export default function CatalogPage({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="catalog-new-title"
-                className="block text-xs font-semibold mb-1"
-              >
-                Kitap Başlığı *
-              </label>
-              <input
-                id="catalog-new-title"
-                type="text"
-                required
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                data-testid="material-title-input"
-                className="farabi-input w-full rounded px-3 py-1.5 text-sm"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="catalog-new-author"
-                className="block text-xs font-semibold mb-1"
-              >
-                Yazar *
-              </label>
-              <input
-                id="catalog-new-author"
-                type="text"
-                required
-                value={newAuthor}
-                onChange={(e) => setNewAuthor(e.target.value)}
-                data-testid="material-author-input"
-                className="farabi-input w-full rounded px-3 py-1.5 text-sm"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="catalog-new-isbn"
-                className="block text-xs font-semibold mb-1"
-              >
-                ISBN (İsteğe bağlı)
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="catalog-new-isbn"
-                  type="text"
-                  value={newIsbn}
-                  onChange={(e) => setNewIsbn(e.target.value)}
-                  data-testid="material-isbn-input"
-                  placeholder="978..."
-                  className="farabi-input flex-1 min-w-0 rounded px-3 py-1.5 text-sm font-mono tabular-nums"
-                />
-                <button
-                  type="button"
-                  onClick={() => setCameraTarget("isbn")}
-                  data-testid="material-isbn-camera-button"
-                  className="farabi-btn-secondary rounded px-3 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
-                >
-                  Kamera
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="catalog-new-type"
-                className="block text-xs font-semibold mb-1"
-              >
-                Materyal Türü
-              </label>
-              <select
-                id="catalog-new-type"
-                value={newMaterialType}
-                onChange={(e) =>
-                  setNewMaterialType(e.target.value as MaterialType)
-                }
-                data-testid="material-type-select"
-                className="farabi-input w-full rounded px-3 py-1.5 text-sm"
-              >
-                {MATERIAL_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {MATERIAL_TYPE_LABELS_TR[type]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="catalog-new-publisher"
-                className="block text-xs font-semibold mb-1"
-              >
-                Yayınevi
-              </label>
-              <input
-                id="catalog-new-publisher"
-                type="text"
-                value={newPublisher}
-                onChange={(e) => setNewPublisher(e.target.value)}
-                data-testid="material-publisher-input"
-                className="farabi-input w-full rounded px-3 py-1.5 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div>
-                <label
-                  htmlFor="catalog-new-year"
-                  className="block text-xs font-semibold mb-1"
-                >
-                  Basım Yılı
-                </label>
-                <input
-                  id="catalog-new-year"
-                  type="number"
-                  min={1450}
-                  max={2100}
-                  value={newYear}
-                  onChange={(e) => setNewYear(e.target.value)}
-                  className="farabi-input w-full rounded px-2 py-1.5 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="catalog-new-edition"
-                  className="block text-xs font-semibold mb-1"
-                >
-                  Basım No
-                </label>
-                <input
-                  id="catalog-new-edition"
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={newEdition}
-                  onChange={(e) => setNewEdition(e.target.value)}
-                  className="farabi-input w-full rounded px-2 py-1.5 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="catalog-new-dewey"
-                  className="block text-xs font-semibold mb-1"
-                >
-                  Dewey
-                </label>
-                <input
-                  id="catalog-new-dewey"
-                  type="text"
-                  value={newDewey}
-                  onChange={(e) => setNewDewey(e.target.value)}
-                  placeholder="813"
-                  className="farabi-input w-full rounded px-2 py-1.5 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="catalog-new-page-count"
-                  className="block text-xs font-semibold mb-1"
-                >
-                  Sayfa Sayısı
-                </label>
-                <input
-                  id="catalog-new-page-count"
-                  type="number"
-                  min={1}
-                  max={20000}
-                  value={newPageCount}
-                  onChange={(e) => setNewPageCount(e.target.value)}
-                  placeholder="232"
-                  data-testid="material-page-count-input"
-                  className="farabi-input w-full rounded px-2 py-1.5 text-sm tabular-nums"
-                />
-              </div>
-            </div>
-          </div>
+          <MaterialFields
+            values={newMaterial}
+            onChange={setNewMaterial}
+            authorRequired
+            onScanIsbn={() => setCameraTarget("isbn")}
+          />
 
           <div className="flex items-center gap-2 pt-1">
             <button
@@ -638,7 +438,7 @@ export default function CatalogPage({
           const target = cameraTarget;
           setCameraTarget(null);
           if (target === "isbn") {
-            setNewIsbn(value);
+            setNewMaterial((prev) => ({ ...prev, isbn: value }));
           } else {
             setQueryText(value);
             setPage(1);
