@@ -37,13 +37,12 @@ Keep availability and physical condition strictly separate:
 - When any copy of a reserved `school_material_id` is returned in `good` condition, notify/assign the oldest `waiting` reservation (`ready`) and hold it for the configured pickup window before advancing the queue.
 
 ## 5. MEB 6-Column Excel Import/Export Bridge
-- **Exact column order & headers:**
-  `ISBN | Demirbaş | Basım yılı | Başlık | Basım sayısı | Yayınevi`
-- **Hard constraints:**
-  - Maximum **500 rows** per import file.
-  - **Mandatory preview step:** Parse and validate rows in a dry-run preview endpoint before committing to PostgreSQL. Report row-level errors in Turkish (`tr-TR`).
-  - **Auto-generated asset code:** If `Demirbaş` (`asset_number`) is blank on a row, generate a deterministic/unique alphanumeric `asset_number` scoped to `school_id` during import.
-  - Export must produce the exact same 6-column structure for MEB reporting compatibility.
+- **Export columns, in this order:** `Demirbaş No | ISBN | Eser Adı | Yazar | Yayınevi | Yayın Yılı` (`MEB_TRANSFER_HEADERS`).
+- **Import:** columns are found by their headings, in any order and within the first ten rows, so that lists of the school's own work too (`MEB_HEADER_ALIAS_MAP`). Add a heading there only if it cannot mean anything else: "Basım Sayısı" is the edition, not the number of copies.
+- **Limits:** 2,000 rows and 2,000 copies per import, 100 copies per row.
+- **Mandatory preview step:** Parse and validate rows in a dry-run preview endpoint before committing to PostgreSQL. Report row-level errors in Turkish (`tr-TR`).
+- **Never lose a book over a detail:** a missing author or a year that is not understood is left empty and the row is marked `isIncomplete`. Only a missing title, a bad ISBN or asset number and a senseless number of copies make a row an error. `update_metadata_only` fills in what was missing from a corrected list.
+- **Auto-generated asset code:** If `Demirbaş No` (`asset_number`) is blank on a row, generate a unique alphanumeric `asset_number` scoped to `school_id` during import.
 
 ## 6. Roles & Permissions
 - **`school_admin`:** Full school configuration (`settings_json`), staff accounts (`/api/v1/staff`), reports, and catalog/circulation operations.

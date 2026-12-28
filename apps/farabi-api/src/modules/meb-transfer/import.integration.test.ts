@@ -41,7 +41,7 @@ interface School {
   headers: { authorization: string };
 }
 
-describe("Importing the same MEB Excel again (PostgreSQL 16)", () => {
+describe("Importing an Excel list (PostgreSQL 16)", () => {
   let db: FarabiDatabase;
   let pool: pg.Pool;
   let app: FastifyInstance;
@@ -90,14 +90,30 @@ describe("Importing the same MEB Excel again (PostgreSQL 16)", () => {
     return res.json();
   }
 
-  async function preview(rows: ImportRow[], query = "") {
-    const cell = (value: unknown) => ({ value: value === undefined ? "" : String(value), type: String });
-    const sheet: Row[] = [
-      MEB_TRANSFER_HEADERS.map(cell),
-      ...rows.map((r) =>
-        [r.assetNumber, r.isbn, r.title, r.author, r.publisher, r.publicationYear].map(cell),
-      ),
-    ];
+  const preview = (rows: ImportRow[], query = "") =>
+    previewSheet(
+      [
+        [...MEB_TRANSFER_HEADERS],
+        ...rows.map((r) => [
+          r.assetNumber,
+          r.isbn,
+          r.title,
+          r.author,
+          r.publisher,
+          r.publicationYear,
+        ]),
+      ],
+      query,
+    );
+
+  async function previewSheet(rows: unknown[][], query = "") {
+    const sheet: Row[] = rows.map((row) =>
+      row.map((value) => {
+        if (typeof value === "number") return { value, type: Number };
+        if (value instanceof Date) return { value, type: Date, format: "dd.mm.yyyy" };
+        return { value: String(value ?? ""), type: String };
+      }),
+    );
     const boundary = "----FarabiTestBoundary";
     const payload = Buffer.concat([
       Buffer.from(
@@ -117,6 +133,20 @@ describe("Importing the same MEB Excel again (PostgreSQL 16)", () => {
       payload,
     });
   }
+
+  /** What the page sends after a preview. */
+  const importable = ({ rows }: MebImportPreviewResponse): ImportRow[] =>
+    rows
+      .filter((row) => row.status === "valid")
+      .map((row) => ({
+        assetNumber: row.assetNumber ?? undefined,
+        isbn: row.isbn ?? undefined,
+        title: row.title,
+        author: row.author,
+        publisher: row.publisher ?? undefined,
+        publicationYear: row.publicationYear ?? undefined,
+        copyCount: row.copyCount,
+      }));
 
   /** The school's titles, oldest first. */
   const titlesOf = (schoolId: string) =>
@@ -161,6 +191,172 @@ describe("Importing the same MEB Excel again (PostgreSQL 16)", () => {
     } finally {
       await pool.end();
     }
+  });
+
+  describe("a list with the school's own headings", () => {
+    const HEADINGS = ["SIRA", "KITABIN ADI", "YAZARI", "BASIM TARİHİ", "KİTABIN SAYISI"];
+
+    it("adds every book of the list, as many copies as it says", async () => {
+      const res = await previewSheet([
+        ["SENTETİK LİSESİ KÜTÜPHANE LİSTESİ"],
+        [],
+        HEADINGS,
+        [1, TITLE, AUTHOR, 2005, 3],
+        [2, "Tarihli Kitap", AUTHOR, new Date(Date.UTC(1998, 4, 20)), "2 adet"],
+        [3, "Yazarsız Kitap", "", "1999", 1],
+        [4, "Yılı Hatalı Kitap", AUTHOR, 201, 1],
+        [5, "Sayısı Boş Kitap", AUTHOR, "", ""],
+      ]);
+      expect(res.statusCode, res.body).toBe(200);
+      const body = res.json<MebImportPreviewResponse>();
+      expect(body).toMatchObject({
+        totalRows: 5,
+        validRows: 5,
+        errorRows: 0,
+        incompleteRows: 3,
+        copiesToAdd: 8,
+      });
+      expect(body.columns).toEqual([
+        { header: "SIRA", key: null },
+        { header: "KITABIN ADI", key: "title" },
+        { header: "YAZARI", key: "author" },
+        { header: "BASIM TARİHİ", key: "publicationYear" },
+        { header: "KİTABIN SAYISI", key: "copyCount" },
+      ]);
+      // The numbers of the rows in Excel, so that they can be found there.
+      expect(body.rows.map((row) => row.rowNumber)).toEqual([4, 5, 6, 7, 8]);
+      expect(body.rows.map((row) => row.publicationYear)).toEqual([2005, 1998, 1999, null, null]);
+      const notes = body.rows.map((row) => row.messages.join(" "));
+      // Nobody expects asset numbers in a list without that column.
+      expect(notes[0]).toBe("");
+      expect(notes[2]).toContain("Yazar boş");
+      expect(notes[3]).toContain("201");
+      expect(notes[4]).toContain("Kitap sayısı boş");
+      expect(body.rows.map((row) => Boolean(row.isIncomplete))).toEqual([
+        false,
+        false,
+        true,
+        true,
+        true,
+      ]);
+
+      expect(await commit(importable(body))).toEqual({
+        createdMaterials: 5,
+        reusedMaterials: 0,
+        createdCopies: 8,
+        skippedRows: 0,
+      });
+      const added = await db
+        .select({
+          title: catalogRecords.title,
+          author: catalogRecords.author,
+          year: catalogRecords.publicationYear,
+          assetNumber: copies.assetNumber,
+        })
+        .from(copies)
+        .innerJoin(schoolMaterials, eq(schoolMaterials.id, copies.schoolMaterialId))
+        .innerJoin(catalogRecords, eq(catalogRecords.id, schoolMaterials.catalogRecordId))
+        .where(eq(copies.schoolId, school.id));
+      expect(new Set(added.map((copy) => copy.assetNumber)).size).toBe(8);
+      expect(added.filter((copy) => copy.title === TITLE)).toHaveLength(3);
+      expect(added.filter((copy) => copy.title === "Tarihli Kitap")).toHaveLength(2);
+      expect(added.find((copy) => copy.title === "Yazarsız Kitap")).toMatchObject({
+        author: null,
+        year: 1999,
+      });
+      expect(added.find((copy) => copy.title === "Yılı Hatalı Kitap")).toMatchObject({
+        author: AUTHOR,
+        year: null,
+      });
+    });
+
+    it("leaves out rows whose number of books makes no sense, and says why", async () => {
+      const res = await previewSheet([
+        HEADINGS,
+        [1, TITLE, AUTHOR, 2005, 0],
+        [2, "Metin Sayılı", AUTHOR, 2005, "çok"],
+        ["", "TOPLAM", "", "", 1449],
+      ]);
+      const body = res.json<MebImportPreviewResponse>();
+      expect(body).toMatchObject({ validRows: 0, errorRows: 3, copiesToAdd: 0 });
+      for (const row of body.rows) {
+        expect(row.messages.join(" ")).toContain("1 ile 100 arasında");
+      }
+    });
+
+    it("refuses more copies than one import may add", async () => {
+      const res = await previewSheet([
+        HEADINGS,
+        ...Array.from({ length: 21 }, (_, i) => [i + 1, `Set ${i}`, AUTHOR, 2005, 100]),
+      ]);
+      expect(res.statusCode).toBe(422);
+      expect(res.json()).toMatchObject({ error: { code: "COPY_LIMIT_EXCEEDED" } });
+      expect(res.body).toContain("2100");
+    });
+
+    it("names the headings it found when the title or the author is missing", async () => {
+      const res = await previewSheet([
+        ["Sıra", "Kitabın Adı", "Raf"],
+        [1, TITLE, "A1"],
+      ]);
+      expect(res.statusCode).toBe(422);
+      const { error } = res.json<{ error: { code: string; message: string } }>();
+      expect(error.code).toBe("MISSING_REQUIRED_COLUMNS");
+      expect(error.message).toContain("Yazar");
+      expect(error.message).toContain("Sıra, Kitabın Adı, Raf");
+    });
+
+    it("completes authors and years when the corrected list is uploaded to update titles", async () => {
+      const mode = "update_metadata_only" as const;
+      const list = (author: string, year: number) => [
+        HEADINGS,
+        [1, "Şiirler", "Başka Yazar", 2001, 1],
+        [2, "Şiirler", author, year, 2],
+      ];
+      const first = (await previewSheet(list("", 201))).json<MebImportPreviewResponse>();
+      await commit(importable(first));
+      expect(await copyCount()).toBe(3);
+
+      const res = await previewSheet(list(AUTHOR, 2011), `?mode=${mode}`);
+      const corrected = res.json<MebImportPreviewResponse>();
+      expect(corrected).toMatchObject({ validRows: 2, warningRows: 0 });
+      expect(corrected.rows[1]!.messages.join(" ")).toContain("yazar, yayın yılı");
+      expect(await commit(importable(corrected), { mode })).toMatchObject({
+        createdCopies: 0,
+        updatedMaterials: 1,
+      });
+
+      const authors = await db
+        .select({ author: catalogRecords.author, year: catalogRecords.publicationYear })
+        .from(schoolMaterials)
+        .innerJoin(catalogRecords, eq(catalogRecords.id, schoolMaterials.catalogRecordId))
+        .where(eq(schoolMaterials.schoolId, school.id))
+        .orderBy(asc(catalogRecords.publicationYear));
+      expect(authors).toEqual([
+        { author: "Başka Yazar", year: 2001 },
+        { author: AUTHOR, year: 2011 },
+      ]);
+      expect(await copyCount()).toBe(3);
+
+      // Once more: nothing is left to complete, and it is still found.
+      const again = (
+        await previewSheet(list(AUTHOR, 2011), `?mode=${mode}`)
+      ).json<MebImportPreviewResponse>();
+      expect(again.rows[1]!.messages.join(" ")).toContain("eksik bilgi yok");
+    });
+
+    it("does not add a copy to a title without an author on the word of its name alone", async () => {
+      await commit([{ title: "Şiirler" }]);
+      expect(await commit([{ title: "Şiirler", author: AUTHOR }])).toMatchObject({
+        createdMaterials: 1,
+        reusedMaterials: 0,
+      });
+      expect(await commit([{ title: "Şiirler", copyCount: 2 }])).toMatchObject({
+        createdMaterials: 0,
+        reusedMaterials: 1,
+        createdCopies: 2,
+      });
+    });
   });
 
   describe("adding copies (the default)", () => {

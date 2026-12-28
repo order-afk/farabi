@@ -19,7 +19,12 @@ type WriteXlsxFn = (
   options: { sheet: string },
 ) => { toBuffer: () => Promise<Buffer> };
 
-async function writeMebXlsx(rows: Array<Array<string | number>>): Promise<Buffer> {
+const MEB_HEADER = ["Demirbaş No", "ISBN", "Eser Adı", "Yazar", "Yayınevi", "Yayın Yılı"];
+
+async function writeMebXlsx(
+  rows: Array<Array<string | number>>,
+  header: string[] = MEB_HEADER,
+): Promise<Buffer> {
   const apiRequire = createRequire(
     path.resolve(process.cwd(), "apps/farabi-api/package.json"),
   );
@@ -27,7 +32,6 @@ async function writeMebXlsx(rows: Array<Array<string | number>>): Promise<Buffer
     | WriteXlsxFn
     | { default: WriteXlsxFn };
   const writeXlsxFile = typeof mod === "function" ? mod : mod.default;
-  const header = ["Demirbaş No", "ISBN", "Eser Adı", "Yazar", "Yayınevi", "Yayın Yılı"];
   return writeXlsxFile(
     [header, ...rows].map((row) =>
       row.map((value) => ({ value, type: typeof value === "number" ? Number : String })),
@@ -105,6 +109,73 @@ test.describe("FARABİ MEB 6-Column Excel & Offline Label PDF E2E", () => {
     await expect(page.getByText("9789750719387")).toBeVisible();
     await expect(page.getByTestId("book-cover-school")).toHaveText("Farabi Anadolu Lisesi");
     await expect(page.getByText(/^FRB-\d{6}$/)).toHaveCount(1);
+  });
+
+  test("a list with the school's own headings is imported, with what it lacks shown first", async ({
+    page,
+  }) => {
+    const runId = String(Date.now()).slice(-6);
+    const books = Array.from({ length: 120 }, (_, i) => [
+      i + 1,
+      `E2E Liste ${runId} ${String(i + 1).padStart(3, "0")}`,
+      "Ömer Şimşek",
+      2005,
+      1,
+    ]);
+    books[0]![4] = 3;
+    books[110]![2] = "";
+    books[115]![3] = 201;
+    books[118]![4] = 0;
+    await page.goto("/");
+    await page.getByTestId("login-username").fill(SYNTHETIC_LIBRARIAN_USERNAME);
+    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+    await page.getByTestId("login-submit").click();
+    await page.getByTestId("nav-transfer").click();
+    const upload = async (rows: typeof books) => {
+      await page.getByTestId("meb-file-input").setInputFiles({
+        name: "okul-listesi.xlsx",
+        mimeType: XLSX_MIME,
+        buffer: await writeMebXlsx(rows, [
+          "SIRA",
+          "KITABIN ADI",
+          "YAZARI",
+          "BASIM TARİHİ",
+          "KİTABIN SAYISI",
+        ]),
+      });
+      await page.getByTestId("meb-preview-btn").click();
+    };
+    await upload(books);
+
+    const columns = page.getByTestId("meb-columns");
+    await expect(columns).toContainText("KITABIN ADI → Eser Adı");
+    await expect(columns).toContainText("KİTABIN SAYISI → Kitap Sayısı");
+    await expect(columns).toContainText("Kullanılmayan sütunlar: SIRA.");
+    await expect(page.getByTestId("meb-incomplete-count")).toHaveText("Eksik bilgili: 2");
+    await expect(page.getByTestId("meb-error-count")).toHaveText("Hatalı: 1");
+    // Rows 120, 112 and 117 of the file are past the 100 that are shown.
+    const rows = page.getByTestId("meb-preview-table").locator("tbody tr");
+    await expect(rows.nth(0)).toContainText("Kitap sayısı 1 ile 100 arasında");
+    await expect(rows.nth(1)).toContainText("Yazar boş");
+    await expect(rows.nth(2)).toContainText("“201” geçerli bir basım yılı değil");
+    await expect(rows.nth(3)).toContainText(`${runId} 001`);
+
+    await expect(page.getByTestId("meb-commit-btn")).toHaveText(
+      "Geçerli Satırları İçe Aktar (119 satır, 121 nüsha)",
+    );
+
+    await upload([books[0]!, books[110]!, books[115]!]);
+    await expect(page.getByTestId("meb-commit-btn")).toHaveText(
+      "Geçerli Satırları İçe Aktar (3 satır, 5 nüsha)",
+    );
+    await page.getByTestId("meb-commit-btn").click();
+    await expect(page.getByTestId("meb-commit-success")).toContainText(
+      "5 nüsha eklendi (3 yeni eser",
+    );
+    await page.getByTestId("nav-catalog").click();
+    await page.getByTestId("catalog-search").fill(`${runId} 111`);
+    await page.getByTestId("catalog-search-submit").click();
+    await expect(page.getByText("Yazar belirtilmemiş")).toBeVisible();
   });
 
   test("librarian previews & commits MEB Excel, exports .xlsx and downloads .pdf; student & assistant cannot see tab", async ({
