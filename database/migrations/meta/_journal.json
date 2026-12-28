@@ -106,6 +106,13 @@
       "when": 1798417550373,
       "tag": "0014_student_card_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798492436041,
+      "tag": "0015_inventory_sessions_workflow",
+      "breakpoints": true
     }
   ]
 }

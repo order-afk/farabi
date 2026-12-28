@@ -270,4 +270,16 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
       trigger: page.getByTestId("bulk-deactivate-open-btn"),
     });
   });
+
+  test("new inventory count session dialog on InventorySessionsPage", async ({
+    page,
+  }) => {
+    await login(page, "synthetic.librarian");
+    await page.getByTestId("nav-inventory-count").click();
+    await expect(page.getByTestId("inventory-sessions-page")).toBeVisible();
+    await checkDialog(page, {
+      name: "Yeni Envanter Sayımı Başlat",
+      trigger: page.getByTestId("inventory-new-session-btn"),
+    });
+  });
 });

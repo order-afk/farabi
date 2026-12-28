@@ -76,6 +76,7 @@ export type LibraryUnitType = (typeof LIBRARY_UNIT_TYPES)[number];
 
 export const INVENTORY_SESSION_STATUSES = [
   "in_progress",
+  "paused",
   "completed",
   "cancelled",
 ] as const;
