@@ -130,7 +130,7 @@ export async function getCopyCountsByMaterialIds(
     .select({
       schoolMaterialId: copies.schoolMaterialId,
       totalCopies: sql<number>`count(*)::int`,
-      availableCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available')::int`,
+      availableCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available' and ${copies.condition} = 'good')::int`,
       loanedCopies: sql<number>`count(*) filter (where ${copies.loanStatus} = 'loaned')::int`,
     })
     .from(copies)
@@ -175,7 +175,7 @@ export async function getShelfSummariesByMaterialIds(
       unitName: libraryUnits.name,
       sortOrder: shelfLocations.sortOrder,
       totalCount: sql<number>`count(*)::int`,
-      availableCount: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available')::int`,
+      availableCount: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available' and ${copies.condition} = 'good')::int`,
     })
     .from(copies)
     .innerJoin(

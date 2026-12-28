@@ -131,6 +131,10 @@ export const AUDIT_ACTION_LABELS_TR: Readonly<Record<string, string>> = {
   COVER_BACKFILL_CANCELLED: "Eksik Kapakları Tamamlama İptal Edildi",
   COVER_BACKFILL_COMPLETED: "Eksik Kapakları Tamamlama Bitti",
   MONTHLY_READERS_PDF_GENERATED: "Ayın Okurları PDF Üretildi",
+  DAMAGE_REPORT_CREATED: "Hasar Kaydı Oluşturuldu",
+  DAMAGE_REPORT_UPDATED: "Hasar Kaydı Güncellendi",
+  DAMAGE_REPORT_RESOLVED: "Hasar Kaydı Çözümlendi",
+  DAMAGE_REPORT_PDF_EXPORTED: "Hasar Özeti PDF İndirildi",
 };
 
 export const reportsPeriodSchema = z

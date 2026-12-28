@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   REPORTS_PERIODS,
   REPORTS_PERIOD_LABELS_TR,
@@ -18,6 +18,8 @@ import {
 } from "../lib/reports-client";
 import { triggerBrowserDownload } from "../lib/transfer-client";
 import MonthlyReadersTab from "./MonthlyReadersTab";
+
+const DamageReportsPage = lazy(() => import("./DamageReportsPage"));
 
 function MonthlyTrendChart({ items }: { items: ReportsMonthlyTrendItem[] }) {
   const maxValue = Math.max(
@@ -181,9 +183,22 @@ function MonthlyTrendChart({ items }: { items: ReportsMonthlyTrendItem[] }) {
   );
 }
 
-type ReportsTab = "overview" | "overdue" | "clearance" | "monthly-readers";
+type ReportsTab =
+  | "overview"
+  | "overdue"
+  | "clearance"
+  | "monthly-readers"
+  | "damage";
 
-export default function ReportsPage() {
+interface ReportsPageProps {
+  schoolName?: string;
+  onOpenDamageReports?: () => void;
+}
+
+export default function ReportsPage({
+  schoolName = "",
+  onOpenDamageReports,
+}: ReportsPageProps) {
   const [activeTab, setActiveTab] = useState<ReportsTab>("overview");
   const [period, setPeriod] = useState<ReportsPeriod>("90d");
   const [data, setData] = useState<ReportsOverviewResponse | null>(null);
@@ -342,7 +357,9 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-5" data-testid="reports-page">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div
+        className={`${activeTab === "damage" ? "no-print " : ""}flex flex-wrap items-start justify-between gap-3`}
+      >
         <div>
           <h1 className="text-xl font-bold font-editorial tracking-tight">
             Raporlar
@@ -351,11 +368,13 @@ export default function ReportsPage() {
             className="text-xs mt-0.5"
             style={{ color: "var(--farabi-text-muted)" }}
           >
-            Koleksiyon, ödünç, iade ve gecikme özeti.
+            Koleksiyon, ödünç, iade, gecikme ve hasar özeti.
           </p>
         </div>
 
-        {activeTab !== "clearance" && activeTab !== "monthly-readers" && (
+        {activeTab !== "clearance" &&
+          activeTab !== "monthly-readers" &&
+          activeTab !== "damage" && (
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="reports-period-select" className="sr-only">
               Rapor dönemi
@@ -386,11 +405,11 @@ export default function ReportsPage() {
         )}
       </div>
 
-      {/* Accessible 4-tab navigation */}
+      {/* Accessible 5-tab navigation */}
       <div
         role="tablist"
         aria-label="Rapor sekmeleri"
-        className="flex flex-wrap gap-1 border-b"
+        className={`${activeTab === "damage" ? "no-print " : ""}flex flex-wrap gap-1 border-b`}
         style={{ borderColor: "var(--farabi-border)" }}
       >
         {(
@@ -409,6 +428,12 @@ export default function ReportsPage() {
             {
               id: "monthly-readers",
               label: "Ayın Okurları",
+            },
+            {
+              id: "damage",
+              label: "Hasar & Onarım",
+              badge: data?.summary.damagedOrRepairCopies ?? 0,
+              danger: (data?.summary.damagedOrRepairCopies ?? 0) > 0,
             },
           ] as const
         ).map((tab) => {
@@ -1030,6 +1055,27 @@ export default function ReportsPage() {
       )}
 
       {activeTab === "monthly-readers" && <MonthlyReadersTab />}
+
+      {activeTab === "damage" && (
+        <div role="tabpanel" aria-label="Hasar ve Onarım">
+          <Suspense
+            fallback={
+              <p
+                className="text-sm"
+                style={{ color: "var(--farabi-text-muted)" }}
+              >
+                Hasar kayıtları yükleniyor...
+              </p>
+            }
+          >
+            <DamageReportsPage
+              schoolName={schoolName}
+              reportMode
+              onOpenFullManagement={onOpenDamageReports}
+            />
+          </Suspense>
+        </div>
+      )}
     </div>
   );
 }

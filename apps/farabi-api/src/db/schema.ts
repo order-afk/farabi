@@ -22,7 +22,9 @@ import {
   CARD_STATUSES,
   COPY_CONDITIONS,
   COPY_LOAN_STATUSES,
+  DAMAGE_REPORT_STATUSES,
   DAMAGE_SEVERITIES,
+  DAMAGE_TYPES,
   INVENTORY_SCAN_RESULTS,
   INVENTORY_SESSION_STATUSES,
   LIBRARY_UNIT_TYPES,
@@ -49,6 +51,11 @@ export const reservationStatusEnum = pgEnum(
   RESERVATION_STATUSES,
 );
 export const damageSeverityEnum = pgEnum("damage_severity", DAMAGE_SEVERITIES);
+export const damageReportStatusEnum = pgEnum(
+  "damage_report_status",
+  DAMAGE_REPORT_STATUSES,
+);
+export const damageTypeEnum = pgEnum("damage_type", DAMAGE_TYPES);
 export const libraryUnitTypeEnum = pgEnum(
   "library_unit_type",
   LIBRARY_UNIT_TYPES,
@@ -730,12 +737,18 @@ export const damageReports = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
     severity: damageSeverityEnum("severity").notNull(),
+    damageType: damageTypeEnum("damage_type").notNull().default("other"),
+    status: damageReportStatusEnum("status").notNull().default("open"),
     description: text("description").notNull(),
+    resolutionNotes: text("resolution_notes"),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedBy: uuid("resolved_by").references(() => users.id, {
       onDelete: "set null",
     }),
     createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
@@ -746,6 +759,22 @@ export const damageReports = pgTable(
       name: "damage_reports_school_copy_fk",
     }).onDelete("restrict"),
     index("damage_reports_school_copy_idx").on(t.schoolId, t.copyId),
+    uniqueIndex("damage_reports_school_copy_active_uidx")
+      .on(t.schoolId, t.copyId)
+      .where(sql`${t.resolvedAt} IS NULL`),
+    index("damage_reports_school_status_created_idx").on(
+      t.schoolId,
+      t.status,
+      t.createdAt.desc(),
+    ),
+    index("damage_reports_school_created_idx").on(
+      t.schoolId,
+      t.createdAt.desc(),
+    ),
+    check(
+      "damage_reports_resolution_consistency_chk",
+      sql`(${t.status} IN ('repaired', 'withdrawn')) = (${t.resolvedAt} IS NOT NULL)`,
+    ),
   ],
 );
 

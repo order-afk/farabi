@@ -312,3 +312,13 @@ export function PlusIcon(props: IconProps) {
   );
 }
 
+export function DamageIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+      <path d="M12 9v4" />
+      <circle cx="12" cy="17" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+

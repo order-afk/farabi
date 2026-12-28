@@ -410,6 +410,8 @@ export const returnResponseSchema = z.object({
   loan: deskLoanDtoSchema,
   copy: circulationCopySummaryDtoSchema,
   promotedReservation: reservationDtoSchema.nullable(),
+  /** Set for staff when a damaged/under-repair return opens a damage report. Omitted for student assistants. */
+  damageReportId: z.string().uuid().nullable().optional(),
 });
 
 export type ReturnResponse = z.infer<typeof returnResponseSchema>;

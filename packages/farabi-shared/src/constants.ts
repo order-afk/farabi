@@ -65,6 +65,25 @@ export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
 export const DAMAGE_SEVERITIES = ["minor", "moderate", "severe"] as const;
 export type DamageSeverity = (typeof DAMAGE_SEVERITIES)[number];
 
+export const DAMAGE_REPORT_STATUSES = [
+  "open",
+  "under_repair",
+  "repaired",
+  "withdrawn",
+] as const;
+export type DamageReportStatus = (typeof DAMAGE_REPORT_STATUSES)[number];
+
+export const DAMAGE_TYPES = [
+  "torn_pages",
+  "water_damage",
+  "spine_binding",
+  "cover_damage",
+  "missing_pages",
+  "writing_marks",
+  "other",
+] as const;
+export type DamageType = (typeof DAMAGE_TYPES)[number];
+
 export const LIBRARY_UNIT_TYPES = [
   "main",
   "branch",

@@ -36,6 +36,7 @@ import { registerCirculationRoutes } from "./modules/circulation/routes";
 import { registerCoverRoutes } from "./modules/covers/routes";
 import { createCoverWorker, type CoverWorkerOptions } from "./modules/covers/worker";
 import { registerCopyRoutes } from "./modules/copies/routes";
+import { registerDamageReportRoutes } from "./modules/damage-reports/routes";
 import { registerShelfRoutes } from "./modules/inventory/shelves-routes";
 import { registerInventorySessionRoutes } from "./modules/inventory-sessions/routes";
 import { registerKioskRoutes } from "./modules/kiosk/routes";
@@ -276,6 +277,7 @@ export async function buildApp(
   await registerOpsRoutes(app, { db, guards });
   await registerShelfRoutes(app, { db, guards });
   await registerInventorySessionRoutes(app, { db, guards });
+  await registerDamageReportRoutes(app, { db, guards });
   await registerKioskRoutes(app, { db });
 
   app.get(
