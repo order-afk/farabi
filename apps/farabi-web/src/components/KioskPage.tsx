@@ -382,6 +382,7 @@ export function KioskPage({
               <KioskShelfView
                 key={results.data.shelfCode}
                 schoolCode={schoolCode}
+                schoolName={overview?.schoolName}
                 shelf={results.data}
               />
             ) : !searching && results.data.items.length === 0 ? (
@@ -404,8 +405,10 @@ export function KioskPage({
                       className="farabi-sheet p-4 flex gap-3.5 min-w-0"
                     >
                       <BookCover
+                        materialId={item.materialId}
                         title={item.title}
                         author={item.author}
+                        schoolName={overview?.schoolName}
                         coverUrl={kioskCoverUrl(schoolCode, item)}
                         publicCover
                         size="md"

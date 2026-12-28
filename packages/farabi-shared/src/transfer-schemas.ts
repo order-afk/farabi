@@ -26,6 +26,20 @@ export const MEB_IMPORT_MAX_ROWS = 2000;
 export const MEB_IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const LABEL_PDF_MAX_COPIES = 200;
 
+export const MEB_IMPORT_MODES = [
+  /** Every row adds a copy, to a title the school has or to a new one. */
+  "add_copies",
+  /** Fills in missing details of the school's titles. Adds neither copies nor titles. */
+  "update_metadata_only",
+] as const;
+export type MebImportMode = (typeof MEB_IMPORT_MODES)[number];
+
+const mebImportModeSchema = z
+  .enum(MEB_IMPORT_MODES, { error: "Geçersiz içe aktarım türü." })
+  .default("add_copies");
+
+export const mebImportPreviewQuerySchema = z.object({ mode: mebImportModeSchema });
+
 export const LABEL_PDF_LAYOUTS = ["a4_3x8", "a4_2x7"] as const;
 export type LabelPdfLayout = (typeof LABEL_PDF_LAYOUTS)[number];
 
@@ -206,6 +220,8 @@ export const mebImportPreviewRowSchema = z.object({
   publicationYear: z.number().int().nullable(),
   messages: z.array(z.string()),
   isDuplicateAsset: z.boolean().optional(),
+  /** The school already has this title. */
+  matchesExistingTitle: z.boolean().optional(),
 });
 
 export type MebImportPreviewRow = z.infer<typeof mebImportPreviewRowSchema>;
@@ -216,6 +232,8 @@ export const mebImportPreviewResponseSchema = z.object({
   warningRows: z.number().int().min(0),
   errorRows: z.number().int().min(0),
   truncated: z.boolean().default(false),
+  /** Rows without an asset number that would add one more copy to a title the school has. */
+  existingTitleBlankAssetRows: z.number().int().min(0).default(0),
   rows: z.array(mebImportPreviewRowSchema).max(MEB_IMPORT_MAX_ROWS),
 });
 
@@ -235,6 +253,7 @@ export const mebImportCommitRequestSchema = z.object({
       `Tek seferde en fazla ${MEB_IMPORT_MAX_ROWS} satır içe aktarılabilir.`,
     ),
   skipDuplicates: z.boolean().default(true),
+  mode: mebImportModeSchema,
 });
 
 export type MebImportCommitRequest = z.input<
@@ -248,7 +267,10 @@ export const mebImportCommitResponseSchema = z.object({
   createdMaterials: z.number().int().min(0),
   reusedMaterials: z.number().int().min(0),
   createdCopies: z.number().int().min(0),
+  /** With `update_metadata_only`: rows for which the school has no title. */
   skippedRows: z.number().int().min(0),
+  /** Titles that got a missing ISBN, publisher or year. Left out of `add_copies` if there are none. */
+  updatedMaterials: z.number().int().min(0).optional(),
 });
 
 export type MebImportCommitResponse = z.infer<

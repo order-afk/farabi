@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
   MATERIAL_COVER_MAX_BYTES,
@@ -35,8 +35,10 @@ import {
   writeAuditLog,
 } from "../inventory-helpers";
 import type { BookMetadataClient } from "../book-metadata/client";
+import { queueMissingCovers, restartCoverSearch } from "../covers/backfill-service";
 import { COVER_CHOSEN_BY_STAFF, coverSearchFor } from "../covers/cover-status";
 import type { CoverWorker } from "../covers/worker";
+import { updateCatalogRecord } from "./catalog-record";
 import { sendCover } from "./cover-image";
 
 interface RegisterCatalogRoutesDeps {
@@ -443,104 +445,18 @@ export async function registerCatalogRoutes(
         let copyOnWrite = false;
 
         if (Object.keys(catalogPatch).length > 0) {
-          const [otherRef] = await tx
-            .select({ count: sql<number>`count(*)::int` })
-            .from(schoolMaterials)
-            .where(
-              and(
-                eq(schoolMaterials.catalogRecordId, existing.catalogRecordId),
-                ne(schoolMaterials.id, existing.id),
-              ),
-            );
-
-          if (Number(otherRef?.count ?? 0) > 0) {
-            const [currentCatalog] = await tx
-              .select()
-              .from(catalogRecords)
-              .where(eq(catalogRecords.id, existing.catalogRecordId))
-              .limit(1);
-
-            if (!currentCatalog) {
-              throw new AppError(
-                404,
-                "MATERIAL_NOT_FOUND",
-                "Katalog kaydı bulunamadı.",
-              );
-            }
-
-            const [clonedCatalog] = await tx
-              .insert(catalogRecords)
-              .values({
-                isbn:
-                  catalogPatch.isbn !== undefined
-                    ? catalogPatch.isbn
-                    : currentCatalog.isbn,
-                title:
-                  catalogPatch.title !== undefined
-                    ? catalogPatch.title
-                    : currentCatalog.title,
-                author:
-                  catalogPatch.author !== undefined
-                    ? catalogPatch.author
-                    : currentCatalog.author,
-                publisher:
-                  catalogPatch.publisher !== undefined
-                    ? catalogPatch.publisher
-                    : currentCatalog.publisher,
-                publicationYear:
-                  catalogPatch.publicationYear !== undefined
-                    ? catalogPatch.publicationYear
-                    : currentCatalog.publicationYear,
-                editionNumber:
-                  catalogPatch.editionNumber !== undefined
-                    ? catalogPatch.editionNumber
-                    : currentCatalog.editionNumber,
-                deweyCode:
-                  catalogPatch.deweyCode !== undefined
-                    ? catalogPatch.deweyCode
-                    : currentCatalog.deweyCode,
-                materialType:
-                  catalogPatch.materialType !== undefined
-                    ? catalogPatch.materialType
-                    : currentCatalog.materialType,
-                language:
-                  catalogPatch.language !== undefined
-                    ? catalogPatch.language
-                    : currentCatalog.language,
-                pageCount:
-                  catalogPatch.pageCount !== undefined
-                    ? catalogPatch.pageCount
-                    : currentCatalog.pageCount,
-              })
-              .returning({ id: catalogRecords.id });
-
-            if (!clonedCatalog) {
-              throw new AppError(
-                500,
-                "MATERIAL_UPDATE_FAILED",
-                "Katalog kaydı kopyalanamadı.",
-              );
-            }
-
-            effectiveCatalogRecordId = clonedCatalog.id;
-            copyOnWrite = true;
-          } else {
-            await tx
-              .update(catalogRecords)
-              .set(catalogPatch)
-              .where(eq(catalogRecords.id, existing.catalogRecordId));
-          }
+          ({ catalogRecordId: effectiveCatalogRecordId, copyOnWrite } =
+            await updateCatalogRecord(
+              tx,
+              { schoolId, schoolMaterialId, catalogRecordId: existing.catalogRecordId },
+              catalogPatch,
+            ));
         }
 
-        if (copyOnWrite || body.isLoanable !== undefined) {
+        if (body.isLoanable !== undefined) {
           await tx
             .update(schoolMaterials)
-            .set({
-              ...(copyOnWrite ? { catalogRecordId: effectiveCatalogRecordId } : {}),
-              ...(body.isLoanable !== undefined
-                ? { isLoanable: body.isLoanable }
-                : {}),
-            })
+            .set({ isLoanable: body.isLoanable })
             .where(
               and(
                 eq(schoolMaterials.id, schoolMaterialId),
@@ -555,17 +471,9 @@ export async function registerCatalogRoutes(
           now.title !== existing.title ||
           now.author !== existing.author
         ) {
-          await tx
-            .update(schoolMaterials)
-            .set(coverSearchFor(now.isbn))
-            .where(
-              and(
-                eq(schoolMaterials.id, schoolMaterialId),
-                eq(schoolMaterials.schoolId, schoolId),
-                isNull(schoolMaterials.coverVersion),
-                ne(schoolMaterials.coverStatus, "manual"),
-              ),
-            );
+          await restartCoverSearch(tx, schoolId, [schoolMaterialId], now.isbn);
+        } else if (body.isbn !== undefined) {
+          await queueMissingCovers(tx, schoolId, [{ schoolMaterialId, isbn: now.isbn }]);
         }
 
         await writeAuditLog(tx, {

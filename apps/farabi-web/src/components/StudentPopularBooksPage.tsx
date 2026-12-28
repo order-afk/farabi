@@ -5,7 +5,7 @@ import { materialCoverUrl } from "../lib/cover-url";
 import { fetchReadingDiscover } from "../lib/reading-api";
 import { BookCover } from "./BookCover";
 
-export default function StudentPopularBooksPage() {
+export default function StudentPopularBooksPage({ schoolName }: { schoolName: string }) {
   const [books, setBooks] = useState<DiscoverBookItemDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -123,10 +123,11 @@ export default function StudentPopularBooksPage() {
                 style={{ color: "var(--farabi-text)" }}
               >
                 <BookCover
+                  materialId={book.materialId}
                   title={book.title}
                   author={book.author}
                   deweyCode={book.deweyCode}
-                  materialType={book.materialType}
+                  schoolName={schoolName}
                   coverUrl={materialCoverUrl(book.materialId, book)}
                   size="md"
                 />

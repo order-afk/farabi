@@ -10,7 +10,7 @@ import { PaginationControls } from "./PaginationControls";
 
 const DEFAULT_LIMIT = 25;
 
-export default function StudentReadBooksPage() {
+export default function StudentReadBooksPage({ schoolName }: { schoolName: string }) {
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState<PaginatedMeta>({
     page: 1,
@@ -151,8 +151,10 @@ export default function StudentReadBooksPage() {
                 className="farabi-sheet p-3.5 flex gap-3 min-w-0"
               >
                 <BookCover
+                  materialId={loan.schoolMaterialId}
                   title={loan.materialTitle}
                   author={loan.materialAuthor}
+                  schoolName={schoolName}
                   coverUrl={materialCoverUrl(loan.schoolMaterialId, loan)}
                   size="sm"
                 />

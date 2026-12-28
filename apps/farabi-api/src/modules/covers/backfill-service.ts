@@ -1,8 +1,9 @@
-import { and, desc, eq, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
-import type {
-  CoverBackfillAction,
-  CoverBackfillJobDto,
-  CoverBackfillResponse,
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  toIsbn13,
+  type CoverBackfillAction,
+  type CoverBackfillJobDto,
+  type CoverBackfillResponse,
 } from "@farabi/shared";
 import {
   coverBackfillJobs,
@@ -11,6 +12,7 @@ import {
 } from "../../db/index";
 import { AppError } from "../../errors";
 import { isPgUniqueViolation, writeAuditLog, type DbOrTx } from "../inventory-helpers";
+import { coverSearchFor } from "./cover-status";
 
 /** Sources grow slowly: a book they did not have is looked for again after this time. */
 const ASK_AGAIN_AFTER_DAYS = 30;
@@ -40,6 +42,55 @@ export function eligibleForBackfill(schoolId: string): SQL | undefined {
       ),
     ),
   );
+}
+
+/**
+ * For titles whose ISBN, title or author has just changed. Covers that exist or that staff removed
+ * stay as they are. Wake the worker after the transaction.
+ */
+export async function restartCoverSearch(
+  tx: DbOrTx,
+  schoolId: string,
+  materialIds: string[],
+  isbn: string | null | undefined,
+): Promise<void> {
+  if (materialIds.length === 0) return;
+  await tx
+    .update(schoolMaterials)
+    .set(coverSearchFor(isbn))
+    .where(
+      and(
+        missingCoverIn(schoolId),
+        inArray(schoolMaterials.id, materialIds),
+        ne(schoolMaterials.coverStatus, "manual"),
+      ),
+    );
+}
+
+/**
+ * For titles with an ISBN that staff have just imported or saved again, unchanged: the server looks for
+ * those covers by itself that a backfill job would look for. Wake the worker after the transaction.
+ */
+export async function queueMissingCovers(
+  tx: DbOrTx,
+  schoolId: string,
+  materials: Iterable<{ schoolMaterialId: string; isbn?: string | null }>,
+): Promise<void> {
+  const ids = [...materials]
+    .filter(({ isbn }) => isbn && toIsbn13(isbn))
+    .map(({ schoolMaterialId }) => schoolMaterialId);
+  if (ids.length === 0) return;
+  await tx
+    .update(schoolMaterials)
+    .set({ coverStatus: "pending", coverAttempts: 0, coverNextAttemptAt: new Date() })
+    .where(
+      and(
+        eligibleForBackfill(schoolId),
+        inArray(schoolMaterials.id, ids),
+        // Those that are waiting for their next attempt keep their turn.
+        isNull(schoolMaterials.coverNextAttemptAt),
+      ),
+    );
 }
 
 type JobRow = typeof coverBackfillJobs.$inferSelect;

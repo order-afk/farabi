@@ -5,6 +5,7 @@ import {
   type LabelPdfLayout,
   type LibraryUnitDto,
   type MebImportCommitResponse,
+  type MebImportMode,
   type MebImportPreviewResponse,
 } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
@@ -19,10 +20,25 @@ import {
 
 const PREVIEW_DISPLAY_LIMIT = 100;
 
+const IMPORT_MODES: ReadonlyArray<{ value: MebImportMode; label: string; hint: string }> = [
+  {
+    value: "add_copies",
+    label: "Yeni nüsha ekle",
+    hint: "Her satır için kütüphaneye bir nüsha eklenir.",
+  },
+  {
+    value: "update_metadata_only",
+    label: "Yalnızca mevcut eserleri güncelle (yeni nüsha ekleme)",
+    hint: "Kayıtlı eserlerin eksik ISBN, yayınevi ve yayın yılı tamamlanır. Aynı listeyi ISBN'leriyle yeniden yüklüyorsanız bunu seçin.",
+  },
+];
+
 export default function TransferAndLabelsPage() {
   const [units, setUnits] = useState<LibraryUnitDto[]>([]);
   const [selectedImportUnitId, setSelectedImportUnitId] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [importMode, setImportMode] = useState<MebImportMode>("add_copies");
+  const updatesOnly = importMode === "update_metadata_only";
 
   const [preview, setPreview] = useState<MebImportPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -72,6 +88,14 @@ export default function TransferAndLabelsPage() {
     setImportError(null);
   };
 
+  const handleModeChange = (mode: MebImportMode) => {
+    setImportMode(mode);
+    // The preview says what the import would do in the other mode.
+    setPreview(null);
+    setCommitResult(null);
+    setImportError(null);
+  };
+
   const handlePreview = async () => {
     if (!selectedFile) {
       setImportError("Lütfen önce bir .xlsx Excel dosyası seçin.");
@@ -81,7 +105,7 @@ export default function TransferAndLabelsPage() {
     setImportError(null);
     setCommitResult(null);
     try {
-      const result = await previewMebExcel(selectedFile);
+      const result = await previewMebExcel(selectedFile, importMode);
       setPreview(result);
     } catch (err) {
       setPreview(null);
@@ -106,7 +130,8 @@ export default function TransferAndLabelsPage() {
     }
 
     const validRows = preview.rows
-      .filter((r) => r.status === "valid")
+      // Rows without a title are sent too, so that the server counts them.
+      .filter((r) => r.status === "valid" || (updatesOnly && r.status === "warning"))
       .map((r) => ({
         assetNumber: r.assetNumber ?? undefined,
         isbn: r.isbn ?? undefined,
@@ -130,6 +155,7 @@ export default function TransferAndLabelsPage() {
         unitId: selectedImportUnitId,
         rows: validRows,
         skipDuplicates: true,
+        mode: importMode,
       });
       setCommitResult(result);
       setPreview(null);
@@ -262,6 +288,32 @@ export default function TransferAndLabelsPage() {
           </div>
         </div>
 
+        <fieldset className="space-y-2" disabled={previewLoading || commitLoading}>
+          <legend className="text-xs font-semibold mb-1">İçe Aktarım Türü</legend>
+          {IMPORT_MODES.map(({ value, label, hint }) => (
+            <label key={value} className="flex items-start gap-2 text-sm cursor-pointer">
+              <input
+                type="radio"
+                name="meb-import-mode"
+                value={value}
+                data-testid={`meb-mode-${value}`}
+                checked={importMode === value}
+                onChange={() => handleModeChange(value)}
+                className="mt-1"
+              />
+              <span>
+                <span className="font-semibold">{label}</span>
+                <span
+                  className="block text-xs"
+                  style={{ color: "var(--farabi-text-muted)" }}
+                >
+                  {hint}
+                </span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -283,7 +335,9 @@ export default function TransferAndLabelsPage() {
             >
               {commitLoading
                 ? "Aktarılıyor..."
-                : `Geçerli Satırları İçe Aktar (${preview.validRows})`}
+                : updatesOnly
+                  ? `Mevcut Eserleri Güncelle (${preview.validRows})`
+                  : `Geçerli Satırları İçe Aktar (${preview.validRows})`}
             </button>
           )}
         </div>
@@ -314,10 +368,24 @@ export default function TransferAndLabelsPage() {
               color: "var(--farabi-teal-text)",
             }}
           >
-            İçe aktarım tamamlandı: {commitResult.createdCopies} nüsha eklendi (
-            {commitResult.createdMaterials} yeni eser,{" "}
-            {commitResult.reusedMaterials} mevcut eser eşleşti,{" "}
-            {commitResult.skippedRows} satır atlandı).
+            {updatesOnly ? (
+              <>
+                Güncelleme tamamlandı: {commitResult.updatedMaterials ?? 0} eserin
+                eksik bilgileri tamamlandı, yeni nüsha eklenmedi (
+                {commitResult.reusedMaterials} satır eşleşti,{" "}
+                {commitResult.skippedRows} satır eşleşen eser bulunamadığı için
+                atlandı).
+              </>
+            ) : (
+              <>
+                İçe aktarım tamamlandı: {commitResult.createdCopies} nüsha eklendi (
+                {commitResult.createdMaterials} yeni eser,{" "}
+                {commitResult.reusedMaterials} mevcut eser eşleşti,{" "}
+                {commitResult.skippedRows} satır atlandı).
+              </>
+            )}{" "}
+            ISBN&apos;si olan kapaksız kitapların kapakları, sunucu internete
+            bağlıysa arka planda aranır.
           </div>
         )}
 
@@ -333,7 +401,7 @@ export default function TransferAndLabelsPage() {
                 }}
                 data-testid="meb-valid-count"
               >
-                Geçerli: {preview.validRows}
+                {updatesOnly ? "Eşleşen" : "Geçerli"}: {preview.validRows}
               </span>
               <span
                 className="rounded border px-2.5 py-1"
@@ -344,7 +412,7 @@ export default function TransferAndLabelsPage() {
                 }}
                 data-testid="meb-warning-count"
               >
-                Uyarı: {preview.warningRows}
+                {updatesOnly ? "Eşleşmeyen" : "Uyarı"}: {preview.warningRows}
               </span>
               <span
                 className="rounded border px-2.5 py-1"
@@ -358,6 +426,25 @@ export default function TransferAndLabelsPage() {
                 Hatalı: {preview.errorRows}
               </span>
             </div>
+
+            {preview.existingTitleBlankAssetRows > 0 && (
+              <p
+                role="alert"
+                data-testid="meb-existing-title-warning"
+                className="rounded border p-3 text-sm tabular-nums"
+                style={{
+                  backgroundColor: "var(--farabi-gold-soft)",
+                  borderColor: "var(--farabi-gold)",
+                  color: "var(--farabi-gold-text)",
+                }}
+              >
+                Demirbaş numarası boş olan{" "}
+                <strong>{preview.existingTitleBlankAssetRows} satır</strong>, okulunuzda
+                zaten kayıtlı eserlerle eşleşiyor. İçe aktarırsanız her biri için bir
+                nüsha daha eklenir. Yeni nüsha gelmediyse yukarıdan “Yalnızca mevcut
+                eserleri güncelle” seçeneğini kullanın.
+              </p>
+            )}
 
             {preview.rows.length > PREVIEW_DISPLAY_LIMIT && (
               <p
@@ -423,11 +510,13 @@ export default function TransferAndLabelsPage() {
                         {row.status === "valid"
                           ? "Geçerli"
                           : row.status === "warning"
-                            ? "Uyarı"
+                            ? updatesOnly
+                              ? "Eşleşmedi"
+                              : "Uyarı"
                             : "Hatalı"}
                       </td>
                       <td className="px-2.5 py-1.5 font-mono tabular-nums">
-                        {row.assetNumber ?? "Otomatik"}
+                        {row.assetNumber ?? (updatesOnly ? "—" : "Otomatik")}
                       </td>
                       <td className="px-2.5 py-1.5 font-mono tabular-nums">
                         {row.isbn ?? "—"}
