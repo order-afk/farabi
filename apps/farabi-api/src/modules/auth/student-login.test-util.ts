@@ -1,15 +1,52 @@
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { schools, students, users, type FarabiDatabase } from "../../db/index";
-import { hashStudentCardCode } from "./crypto";
+import { hashStudentCardCode, verifyStudentCardCode } from "./crypto";
 import { REFRESH_COOKIE_NAME } from "./routes";
 
 export const TEST_STUDENT_CARD_CODE =
   process.env.SEED_STUDENT_CARD_CODE?.trim() || "246810";
 
 /**
+ * Makes `cardCode` the student's card code. A student who already has it keeps its issue time: a new one
+ * would end the sessions of the other test files that sign in as the same seeded student. The row lock
+ * makes files that get here together agree on one issue time.
+ */
+async function ensureStudentCardCode(
+  db: FarabiDatabase,
+  studentId: string,
+  cardCode: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [student] = await tx
+      .select({
+        cardCodeHash: students.cardCodeHash,
+        cardCodeIssuedAt: students.cardCodeIssuedAt,
+      })
+      .from(students)
+      .where(eq(students.id, studentId))
+      .for("update");
+    if (
+      student?.cardCodeIssuedAt &&
+      (await verifyStudentCardCode(student.cardCodeHash, cardCode))
+    ) {
+      return;
+    }
+    await tx
+      .update(students)
+      .set({
+        cardCodeHash: await hashStudentCardCode(cardCode),
+        cardCodeIssuedAt: new Date(
+          Math.max(Date.now(), (student?.cardCodeIssuedAt?.getTime() ?? 0) + 1),
+        ),
+      })
+      .where(eq(students.id, studentId));
+  });
+}
+
+/**
  * Authenticates a test student via the real `POST /api/v1/auth/student-card-login` endpoint.
- * Ensures the student row has a known 6-digit card code hash before signing in.
+ * Gives the student this card code first, unless they already have it.
  */
 export async function loginStudentByCard(
   app: FastifyInstance,
@@ -42,7 +79,6 @@ export async function loginStudentByCard(
         id: string;
         schoolId: string;
         schoolNumber: string;
-        cardCodeIssuedAt: Date | null;
       }
     | undefined;
 
@@ -52,7 +88,6 @@ export async function loginStudentByCard(
         id: students.id,
         schoolId: students.schoolId,
         schoolNumber: students.schoolNumber,
-        cardCodeIssuedAt: students.cardCodeIssuedAt,
       })
       .from(students)
       .where(eq(students.id, opts.studentId))
@@ -63,7 +98,6 @@ export async function loginStudentByCard(
         id: students.id,
         schoolId: students.schoolId,
         schoolNumber: students.schoolNumber,
-        cardCodeIssuedAt: students.cardCodeIssuedAt,
       })
       .from(students)
       .where(
@@ -81,7 +115,6 @@ export async function loginStudentByCard(
         id: students.id,
         schoolId: students.schoolId,
         schoolNumber: students.schoolNumber,
-        cardCodeIssuedAt: students.cardCodeIssuedAt,
       })
       .from(students)
       .where(
@@ -97,7 +130,6 @@ export async function loginStudentByCard(
         id: students.id,
         schoolId: students.schoolId,
         schoolNumber: students.schoolNumber,
-        cardCodeIssuedAt: students.cardCodeIssuedAt,
       })
       .from(students)
       .where(eq(students.schoolNumber, opts.schoolNumber))
@@ -121,7 +153,6 @@ export async function loginStudentByCard(
         id: students.id,
         schoolId: students.schoolId,
         schoolNumber: students.schoolNumber,
-        cardCodeIssuedAt: students.cardCodeIssuedAt,
       });
     studentRow = created;
   }
@@ -132,14 +163,7 @@ export async function loginStudentByCard(
     );
   }
 
-  const cardCodeHash = await hashStudentCardCode(cardCode);
-  const cardCodeIssuedAt = new Date(
-    Math.max(Date.now(), (studentRow.cardCodeIssuedAt?.getTime() ?? 0) + 1),
-  );
-  await db
-    .update(students)
-    .set({ cardCodeHash, cardCodeIssuedAt })
-    .where(eq(students.id, studentRow.id));
+  await ensureStudentCardCode(db, studentRow.id, cardCode);
 
   let schoolCode = opts.schoolCode;
   if (!schoolCode) {
