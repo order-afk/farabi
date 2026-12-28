@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { MATERIAL_TYPES } from "./constants";
+import { readCopyLabel } from "./barcode";
+import { COPY_LOAN_STATUSES, MATERIAL_TYPES } from "./constants";
 import { materialCoverResponseSchema } from "./cover-schemas";
 
 export const SHELF_CODE_MAX_LENGTH = 24;
@@ -60,6 +61,8 @@ export type ShelfLocationDto = z.infer<typeof shelfLocationDtoSchema>;
 
 export const shelfLocationsListResponseSchema = z.object({
   items: z.array(shelfLocationDtoSchema),
+  /** Copies that are not on any shelf yet, without lost, withdrawn and archived ones. */
+  unshelvedCopyCount: z.number().int().min(0),
 });
 
 export type ShelfLocationsListResponse = z.infer<
@@ -201,6 +204,35 @@ export const shelfBulkResponseSchema = z.object({
 });
 
 export type ShelfBulkResponse = z.infer<typeof shelfBulkResponseSchema>;
+
+/** One scanned book label; the shelf is part of the address. */
+export const shelfPlacementRequestSchema = z.object({
+  code: z
+    .string({ error: "Kitap etiketi zorunludur." })
+    .max(200, "Okutulan kod çok uzun.")
+    .transform((raw, ctx) => {
+      const label = readCopyLabel(raw);
+      if (label.ok) return label.assetNumber;
+      ctx.addIssue({ code: "custom", message: label.message });
+      return z.NEVER;
+    }),
+});
+
+export const shelfPlacementResponseSchema = z.object({
+  copyId: z.string().uuid(),
+  assetNumber: z.string(),
+  materialTitle: z.string(),
+  /** Unchanged by the placement; a copy that is still lent out was perhaps never returned. */
+  loanStatus: z.enum(COPY_LOAN_STATUSES),
+  alreadyThere: z.boolean(),
+  previousShelfCode: z.string().nullable(),
+  /** Set when the copy was registered in another unit before. */
+  newUnitName: z.string().nullable(),
+  /** Copies on the shelf now, without archived ones. */
+  shelfCopyCount: z.number().int().min(0),
+});
+
+export type ShelfPlacementResponse = z.infer<typeof shelfPlacementResponseSchema>;
 
 const rowLetterSchema = z
   .string({ error: "Satır harfi zorunludur." })

@@ -167,8 +167,17 @@ test.describe("Text contrast in all themes (WCAG AA)", () => {
       code: "A2",
       isActive: false,
     };
+    // The unit of the shelves above, so that books can be placed on them.
+    await page.route("**/api/v1/units", async (route) => {
+      const response = await route.fetch();
+      const { items } = (await response.json()) as { items: object[] };
+      await route.fulfill({
+        response,
+        json: { items: [{ ...items[0], id: shelf.libraryUnitId, isActive: true }] },
+      });
+    });
     await page.route("**/inventory/shelves?*", (route) =>
-      route.fulfill({ json: { items: [shelf, inactive] } }),
+      route.fulfill({ json: { items: [shelf, inactive], unshelvedCopyCount: 7 } }),
     );
     await page.goto("/");
     await page.getByTestId("login-username").fill("synthetic.librarian");
@@ -180,6 +189,31 @@ test.describe("Text contrast in all themes (WCAG AA)", () => {
     expect(await lowContrastText(page, ACCENTS)).toEqual([]);
     await page.getByTestId("shelf-bulk-delete").click();
     await expect(page.getByTestId("shelf-blocked-list")).toBeVisible();
+    expect(await lowContrastText(page, ["terracotta", "graphite"])).toEqual([]);
+    await page.keyboard.press("Escape");
+
+    await page.route("**/inventory/shelves/*/copies", (route) =>
+      route.fulfill({
+        json: {
+          copyId: "44444444-4444-4444-8444-444444444444",
+          assetNumber: "FRB-000001",
+          materialTitle: "Sentetik Kitap",
+          loanStatus: "loaned",
+          alreadyThere: false,
+          previousShelfCode: null,
+          newUnitName: null,
+          shelfCopyCount: 3,
+        },
+      }),
+    );
+    await page.getByTestId("place-open").click();
+    await page.getByTestId("place-start").click();
+    for (const code of ["9789750719387", "FRB-000001"]) {
+      await page.getByTestId("place-code").fill(code);
+      await page.keyboard.press("Enter");
+    }
+    await expect(page.getByTestId("place-failures")).toBeVisible();
+    await expect(page.getByTestId("place-log")).toContainText("Ödünçte");
     expect(await lowContrastText(page, ["terracotta", "graphite"])).toEqual([]);
   });
 

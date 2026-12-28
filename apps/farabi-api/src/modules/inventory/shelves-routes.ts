@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb } from "pdf-lib";
@@ -7,6 +7,7 @@ import {
   createShelfLocationInputSchema,
   shelfBulkRequestSchema,
   shelfListQuerySchema,
+  shelfPlacementRequestSchema,
   shelfStickersPdfQuerySchema,
   updateShelfLocationInputSchema,
   type ShelfLocationDto,
@@ -35,6 +36,7 @@ import {
   MM_TO_PT,
   truncateText,
 } from "../labels/pdf-helpers";
+import { placeCopyOnShelf } from "./shelf-placement";
 import { runShelfBulkAction } from "./shelves-bulk";
 
 interface RegisterShelfRoutesDeps {
@@ -296,11 +298,43 @@ export async function registerShelfRoutes(
     },
     async (req, reply) => {
       const query = shelfListQuerySchema.parse(req.query);
-      const items = await listShelvesWithCounts(db, req.auth!.schoolId, {
+      const { schoolId } = req.auth!;
+      const items = await listShelvesWithCounts(db, schoolId, {
         unitId: query.unitId,
         includeInactive: query.includeInactive,
       });
-      return reply.code(200).send({ items });
+      const [unshelved] = await db
+        .select({ total: count() })
+        .from(copies)
+        .where(
+          and(
+            eq(copies.schoolId, schoolId),
+            isNull(copies.shelfLocationId),
+            isNull(copies.deletedAt),
+            notInArray(copies.loanStatus, ["lost", "withdrawn"]),
+            query.unitId ? eq(copies.unitId, query.unitId) : undefined,
+          ),
+        );
+      return reply
+        .code(200)
+        .send({ items, unshelvedCopyCount: unshelved?.total ?? 0 });
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/inventory/shelves/:id/copies",
+    {
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole(["school_admin", "librarian"]),
+      ],
+    },
+    async (req, reply) => {
+      const shelfId = parseUuidParam(req.params.id, "raf konumu");
+      const { code } = shelfPlacementRequestSchema.parse(req.body);
+      return reply
+        .code(200)
+        .send(await placeCopyOnShelf(db, req.auth!, shelfId.toLowerCase(), code));
     },
   );
 
