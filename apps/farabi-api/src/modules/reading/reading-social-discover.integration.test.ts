@@ -24,6 +24,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -190,7 +191,12 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
       })
       .returning({ id: students.id });
     createdStudentIds.push(stuA!.id);
-    studentAToken = await loginAs(studentAUsername);
+    const stuACard = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      studentId: stuA!.id,
+    });
+    expect(stuACard.res.statusCode).toBe(200);
+    studentAToken = stuACard.accessToken;
 
     const studentBUsername = `social.peer.b.${suffix}`;
     studentBUserId = await createIsolatedUser(
@@ -213,7 +219,12 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
       })
       .returning({ id: students.id });
     createdStudentIds.push(stuB!.id);
-    studentBToken = await loginAs(studentBUsername);
+    const stuBCard = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      studentId: stuB!.id,
+    });
+    expect(stuBCard.res.statusCode).toBe(200);
+    studentBToken = stuBCard.accessToken;
 
     // Create School B + Student C for cross-school isolation test
     const [schoolB] = await db
@@ -260,14 +271,18 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
       })
       .returning({ id: students.id });
     createdStudentIds.push(stuC!.id);
-    otherSchoolStudentToken = await loginAs(`social.other.${suffix}`);
+    const stuCCard = await loginStudentByCard(app, db, {
+      schoolId: schoolBId,
+      studentId: stuC!.id,
+    });
+    expect(stuCCard.res.statusCode).toBe(200);
+    otherSchoolStudentToken = stuCCard.accessToken;
 
-    // Ensure School B student opts in
-    await app.inject({
-      method: "PATCH",
-      url: "/api/v1/reading/social/opt-in",
-      headers: { authorization: `Bearer ${otherSchoolStudentToken}` },
-      payload: { socialOptIn: true },
+    // Seed School B student social profile directly (student social write routes are locked with 403)
+    await db.insert(readingSocialProfiles).values({
+      schoolId: schoolBId,
+      userId: otherSchoolStudentUserId,
+      socialOptIn: true,
     });
 
     // Seed 3 books for offline discovery + ISBN lookup in School A
@@ -408,8 +423,8 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
   });
 
   it("ranks offline personalized recommendations by author and Dewey code", async () => {
-    // Student A marks matReadId as read with rating 5
-    const addRes = await app.inject({
+    // Student cannot mutate reading entries directly (403)
+    const blockedAdd = await app.inject({
       method: "POST",
       url: "/api/v1/reading/entries",
       headers: { authorization: `Bearer ${studentAToken}` },
@@ -419,7 +434,17 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
         rating: 5,
       },
     });
-    expect(addRes.statusCode).toBe(201);
+    expect(blockedAdd.statusCode).toBe(403);
+
+    // Seed read entry directly to verify discover ranking + shelf summaries
+    await db.insert(readingEntries).values({
+      schoolId: schoolAId,
+      userId: studentAUserId,
+      schoolMaterialId: matReadId,
+      shelf: "read",
+      rating: 5,
+      finishedAt: new Date(),
+    });
 
     const discoverRes = await app.inject({
       method: "GET",
@@ -445,6 +470,10 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
     expect(authorRec?.reasonLabel).toBe("Aynı yazardan");
     expect(deweyRec?.reasonLabel).toContain("Dewey 811");
     expect(data.recentlyAdded.length).toBeGreaterThan(0);
+
+    // Ensure zero PII in discover payload
+    expect(discoverRes.body).not.toContain(`970${suffix}`.slice(0, 8));
+    expect(discoverRes.body).not.toContain(`Öğrenci A ${suffix}`);
   });
 
   it("defaults social_opt_in to false and keeps non-opted-in users invisible", async () => {
@@ -476,44 +505,81 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
     expect(staffBlocked.statusCode).toBe(403);
   });
 
-  it("enforces opt-in, follow, structured feed, zero journal leakage, and cross-school isolation", async () => {
-    // Student B reads a book AND adds a private journal note
-    const bEntryRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/reading/entries",
-      headers: { authorization: `Bearer ${studentBToken}` },
-      payload: {
+  it("blocks student social & journal mutations with 403 and preserves read-only privacy & cross-school isolation", async () => {
+    // Student write endpoints are strictly locked down with 403
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: "/api/v1/reading/social/opt-in",
+          headers: { authorization: `Bearer ${studentAToken}` },
+          payload: { socialOptIn: true },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/v1/reading/social/follow/${studentBUserId}`,
+          headers: { authorization: `Bearer ${studentAToken}` },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/v1/reading/social/follow/${studentBUserId}`,
+          headers: { authorization: `Bearer ${studentAToken}` },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/reading/entries",
+          headers: { authorization: `Bearer ${studentBToken}` },
+          payload: {
+            schoolMaterialId: matSameAuthorId,
+            shelf: "read",
+            rating: 4,
+          },
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    // Seed Student B read entry + private journal directly
+    const [bEntry] = await db
+      .insert(readingEntries)
+      .values({
+        schoolId: schoolAId,
+        userId: studentBUserId,
         schoolMaterialId: matSameAuthorId,
         shelf: "read",
         rating: 4,
-      },
-    });
-    expect(bEntryRes.statusCode).toBe(201);
-    const bEntryId = bEntryRes.json<{ id: string }>().id;
+        finishedAt: new Date(),
+      })
+      .returning({ id: readingEntries.id });
 
-    const journalRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/reading/entries/${bEntryId}/journals`,
-      headers: { authorization: `Bearer ${studentBToken}` },
-      payload: {
-        entryType: "note",
-        pageNumber: 12,
-        content: privateNoteSecret,
-      },
+    await db.insert(readingJournals).values({
+      schoolId: schoolAId,
+      userId: studentBUserId,
+      readingEntryId: bEntry!.id,
+      entryType: "note",
+      pageNumber: 12,
+      content: privateNoteSecret,
     });
-    expect(journalRes.statusCode).toBe(201);
 
-    // Student A opts in while Student B is still opted out
-    const optInA = await app.inject({
-      method: "PATCH",
-      url: "/api/v1/reading/social/opt-in",
-      headers: { authorization: `Bearer ${studentAToken}` },
-      payload: { socialOptIn: true },
+    // Student A opted in while Student B is opted out
+    await db.insert(readingSocialProfiles).values({
+      schoolId: schoolAId,
+      userId: studentAUserId,
+      socialOptIn: true,
     });
-    expect(optInA.statusCode).toBe(200);
-    expect(optInA.json<{ socialOptIn: boolean }>().socialOptIn).toBe(true);
 
-    // Student B is invisible in peers list and cannot be followed while opted out
+    // Student B and cross-school Student C must NOT appear in peers list
     const peersBefore = await app.inject({
       method: "GET",
       url: "/api/v1/reading/social/peers",
@@ -522,45 +588,20 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
     expect(peersBefore.statusCode).toBe(200);
     expect(
       peersBefore.json<{ items: Array<{ userId: string }> }>().items.some(
-        (p) => p.userId === studentBUserId,
+        (p) => p.userId === studentBUserId || p.userId === otherSchoolStudentUserId,
       ),
     ).toBe(false);
 
-    const followOptedOut = await app.inject({
-      method: "POST",
-      url: `/api/v1/reading/social/follow/${studentBUserId}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
+    // Opt Student B in and follow directly in DB to verify feed privacy & opt-out hiding
+    await db.insert(readingSocialProfiles).values({
+      schoolId: schoolAId,
+      userId: studentBUserId,
+      socialOptIn: true,
     });
-    expect(followOptedOut.statusCode).toBe(404);
-
-    // Cross-school opted-in user must NOT be visible or followable
-    expect(
-      peersBefore.json<{ items: Array<{ userId: string }> }>().items.some(
-        (p) => p.userId === otherSchoolStudentUserId,
-      ),
-    ).toBe(false);
-
-    const followCrossSchool = await app.inject({
-      method: "POST",
-      url: `/api/v1/reading/social/follow/${otherSchoolStudentUserId}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
-    });
-    expect(followCrossSchool.statusCode).toBe(404);
-
-    // Self-follow forbidden
-    const selfFollow = await app.inject({
-      method: "POST",
-      url: `/api/v1/reading/social/follow/${studentAUserId}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
-    });
-    expect(selfFollow.statusCode).toBe(400);
-
-    // Student B opts in -> now visible and followable
-    await app.inject({
-      method: "PATCH",
-      url: "/api/v1/reading/social/opt-in",
-      headers: { authorization: `Bearer ${studentBToken}` },
-      payload: { socialOptIn: true },
+    await db.insert(studentFollows).values({
+      schoolId: schoolAId,
+      followerUserId: studentAUserId,
+      followedUserId: studentBUserId,
     });
 
     const peersAfter = await app.inject({
@@ -575,28 +616,17 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
     expect("schoolNumber" in peerB!).toBe(false);
     expect("email" in peerB!).toBe(false);
 
-    const followOk = await app.inject({
-      method: "POST",
-      url: `/api/v1/reading/social/follow/${studentBUserId}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
-    });
-    expect(followOk.statusCode).toBe(200);
-
-    // Feed emits FINISHED_BOOK and NEVER leaks private journal note
     const feedRes = await app.inject({
       method: "GET",
       url: "/api/v1/reading/social/feed?scope=following",
       headers: { authorization: `Bearer ${studentAToken}` },
     });
     expect(feedRes.statusCode).toBe(200);
-    const feedText = feedRes.body;
-    expect(feedText).not.toContain(privateNoteSecret);
-
-    const feedData = feedRes.json<{
-      items: Array<{ eventType: string; actorUserId: string; rating: number | null }>;
-    }>();
+    expect(feedRes.body).not.toContain(privateNoteSecret);
     expect(
-      feedData.items.some(
+      feedRes.json<{
+        items: Array<{ eventType: string; actorUserId: string; rating: number | null }>;
+      }>().items.some(
         (ev) =>
           ev.eventType === "FINISHED_BOOK" &&
           ev.actorUserId === studentBUserId &&
@@ -604,13 +634,25 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
       ),
     ).toBe(true);
 
-    // Student B opts out -> instantly disappears from Student A's feed
-    await app.inject({
-      method: "PATCH",
-      url: "/api/v1/reading/social/opt-in",
-      headers: { authorization: `Bearer ${studentBToken}` },
-      payload: { socialOptIn: false },
+    // School B student cannot see School A's feed
+    const otherSchoolFeed = await app.inject({
+      method: "GET",
+      url: "/api/v1/reading/social/feed?scope=following",
+      headers: { authorization: `Bearer ${otherSchoolStudentToken}` },
     });
+    expect(otherSchoolFeed.statusCode).toBe(200);
+    expect(otherSchoolFeed.json<{ items: unknown[] }>().items).toEqual([]);
+
+    // Student B opts out -> instantly disappears from Student A's feed
+    await db
+      .update(readingSocialProfiles)
+      .set({ socialOptIn: false })
+      .where(
+        and(
+          eq(readingSocialProfiles.schoolId, schoolAId),
+          eq(readingSocialProfiles.userId, studentBUserId),
+        ),
+      );
     const feedAfterOptOut = await app.inject({
       method: "GET",
       url: "/api/v1/reading/social/feed?scope=following",
@@ -676,86 +718,28 @@ describe("Offline Discover, ISBN Lookup & Opt-In Peer Social Integration (Postgr
     ).toBe(true);
   });
 
-  it("always accepts an opt-out, never revives consent, and audits each change", async () => {
-    const setPolicy = async (socialFeedEnabled: boolean) => {
-      const res = await app.inject({
-        method: "PATCH",
-        url: "/api/v1/ops/policy",
-        headers: { authorization: `Bearer ${schoolAdminTokenA}` },
-        payload: { socialFeedEnabled },
-      });
-      expect(res.statusCode).toBe(200);
-    };
-    const choose = async (socialOptIn: boolean) => {
+  it("rejects both opt-in and opt-out mutations for student role (read-only portal)", async () => {
+    for (const socialOptIn of [true, false]) {
       const res = await app.inject({
         method: "PATCH",
         url: "/api/v1/reading/social/opt-in",
         headers: { authorization: `Bearer ${studentAToken}` },
         payload: { socialOptIn },
       });
-      return { status: res.statusCode, body: res.json<Record<string, unknown>>() };
-    };
-    const consentAudit = async () =>
-      (
-        await db
-          .select()
-          .from(auditLogs)
-          .where(
-            and(
-              eq(auditLogs.actorUserId, studentAUserId),
-              inArray(auditLogs.action, [
-                "SOCIAL_CONSENT_GRANTED",
-                "SOCIAL_CONSENT_WITHDRAWN",
-              ]),
-            ),
-          )
-          .orderBy(auditLogs.createdAt)
-      ).map((row) => ({
-        action: row.action,
-        schoolId: row.schoolId,
-        entityType: row.entityType,
-        entityId: row.entityId,
-        metadata: row.metadataJson,
-      }));
-    const entry = (action: string, schoolSocialEnabled: boolean) => ({
-      action,
-      schoolId: schoolAId,
-      entityType: "user",
-      entityId: studentAUserId,
-      metadata: { schoolSocialEnabled },
-    });
-
-    await choose(false);
-    await db.delete(auditLogs).where(eq(auditLogs.actorUserId, studentAUserId));
-
-    expect((await choose(true)).status).toBe(200);
-    // Repeating a choice changes nothing, so it leaves no second record.
-    expect((await choose(true)).status).toBe(200);
-    expect(await consentAudit()).toEqual([entry("SOCIAL_CONSENT_GRANTED", true)]);
-
-    await setPolicy(false);
-    try {
-      expect(await choose(false)).toMatchObject({
-        status: 200,
-        body: { socialOptIn: false, schoolSocialEnabled: false },
-      });
-      expect((await choose(true)).status).toBe(403);
-    } finally {
-      await setPolicy(true);
+      expect(res.statusCode).toBe(403);
     }
-
-    const status = await app.inject({
-      method: "GET",
-      url: "/api/v1/reading/social/status",
-      headers: { authorization: `Bearer ${studentAToken}` },
-    });
-    expect(status.json()).toMatchObject({
-      schoolSocialEnabled: true,
-      socialOptIn: false,
-    });
-    expect(await consentAudit()).toEqual([
-      entry("SOCIAL_CONSENT_GRANTED", true),
-      entry("SOCIAL_CONSENT_WITHDRAWN", false),
-    ]);
+    const audits = await db
+      .select({ id: auditLogs.id })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.actorUserId, studentAUserId),
+          inArray(auditLogs.action, [
+            "SOCIAL_CONSENT_GRANTED",
+            "SOCIAL_CONSENT_WITHDRAWN",
+          ]),
+        ),
+      );
+    expect(audits).toEqual([]);
   });
 });

@@ -67,6 +67,7 @@ export interface AccessTokenClaims {
   readonly userId: string;
   readonly schoolId: string;
   readonly role: UserRole;
+  readonly cardCodeIssuedAt?: string;
 }
 
 export async function signAccessToken(
@@ -77,6 +78,9 @@ export async function signAccessToken(
   return new SignJWT({
     schoolId: claims.schoolId,
     role: claims.role,
+    ...(claims.cardCodeIssuedAt !== undefined
+      ? { cardCodeIssuedAt: claims.cardCodeIssuedAt }
+      : {}),
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(claims.userId)
@@ -116,10 +120,17 @@ export async function verifyAccessToken(
       return null;
     }
 
+    const cardCodeIssuedAt =
+      typeof payload.cardCodeIssuedAt === "string" &&
+      payload.cardCodeIssuedAt.length > 0
+        ? payload.cardCodeIssuedAt
+        : undefined;
+
     return {
       userId: payload.sub,
       schoolId: payload.schoolId,
       role: payload.role,
+      ...(cardCodeIssuedAt !== undefined ? { cardCodeIssuedAt } : {}),
     };
   } catch {
     return null;

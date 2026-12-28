@@ -1,11 +1,14 @@
+import crypto from "node:crypto";
 import type { CookieSerializeOptions } from "@fastify/cookie";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
   authMeResponseSchema,
   authResponseSchema,
   changePasswordRequestSchema,
   loginRequestSchema,
+  loginSchoolsResponseSchema,
+  studentCardLoginRequestSchema,
   type AuthUser,
 } from "@farabi/shared";
 import type { ApiConfig } from "../../config";
@@ -14,11 +17,14 @@ import {
   memberships,
   refreshTokens,
   schools,
+  students,
   users,
   type FarabiDatabase,
 } from "../../db/index";
 import { AppError, zodErrorToAppError } from "../../errors";
 import type { createAuthGuards } from "../../plugins/auth-guard";
+import { isPgUniqueViolation } from "../inventory-helpers";
+import { buildBaseStudentUsername } from "../students/service";
 import {
   deriveSuccessorToken,
   generateRefreshToken,
@@ -30,6 +36,7 @@ import {
   REFRESH_TOKEN_TTL_SECONDS,
   signAccessToken,
   verifyPasswordTimingSafe,
+  verifyStudentCardCode,
 } from "./crypto";
 import { LoginThrottle } from "./login-throttle";
 
@@ -94,6 +101,31 @@ export async function registerAuthRoutes(
     timeWindow: deps.config.authRateLimitWindowMs,
   };
   const loginThrottle = new LoginThrottle();
+  const studentCardThrottle = new LoginThrottle();
+
+  app.get(
+    "/api/v1/auth/schools",
+    {
+      config: {
+        rateLimit: {
+          max: 60,
+          timeWindow: 60_000,
+        },
+      },
+    },
+    async (_req, reply) => {
+      const rows = await deps.db
+        .select({
+          code: schools.code,
+          name: schools.name,
+        })
+        .from(schools)
+        .orderBy(asc(schools.name));
+
+      const payload = loginSchoolsResponseSchema.parse({ schools: rows });
+      return reply.code(200).send(payload);
+    },
+  );
 
   app.post(
     "/api/v1/auth/login",
@@ -108,7 +140,7 @@ export async function registerAuthRoutes(
         throw zodErrorToAppError(parsedBody.error);
       }
 
-      const { username, password, schoolCode } = parsedBody.data;
+      const { username, password, schoolCode, loginScope } = parsedBody.data;
 
       const attempt = loginThrottle.begin(username);
       if (!attempt.allowed) {
@@ -155,8 +187,6 @@ export async function registerAuthRoutes(
         );
       }
 
-      attempt.succeed();
-
       const activeMemberships = await deps.db
         .select({
           schoolId: schools.id,
@@ -197,6 +227,33 @@ export async function registerAuthRoutes(
           "Kullanıcı adı veya şifre hatalı.",
         );
       }
+
+      // Students must sign in via 6-digit card code, never password login.
+      if (targetMembership.role === "student") {
+        throw new AppError(
+          401,
+          "INVALID_CREDENTIALS",
+          "Kullanıcı adı veya şifre hatalı.",
+        );
+      }
+
+      // Enforce tab/scope boundary without leaking account role on mismatch.
+      if (loginScope === "staff" && targetMembership.role === "teacher") {
+        throw new AppError(
+          401,
+          "INVALID_CREDENTIALS",
+          "Kullanıcı adı veya şifre hatalı.",
+        );
+      }
+      if (loginScope === "teacher" && targetMembership.role !== "teacher") {
+        throw new AppError(
+          401,
+          "INVALID_CREDENTIALS",
+          "Kullanıcı adı veya şifre hatalı.",
+        );
+      }
+
+      attempt.succeed();
 
       const rawRefreshToken = generateRefreshToken();
       const tokenHash = hashRefreshToken(
@@ -250,6 +307,382 @@ export async function registerAuthRoutes(
           role: targetMembership.role,
           permissions: { ...(targetMembership.permissionsJson ?? {}) },
           mustChangePassword: userRow.mustChangePassword,
+        },
+      });
+
+      reply.setCookie(
+        REFRESH_COOKIE_NAME,
+        rawRefreshToken,
+        buildRefreshCookieOptions(req, deps.config),
+      );
+      return reply.code(200).send(payload);
+    },
+  );
+
+  app.post(
+    "/api/v1/auth/student-card-login",
+    {
+      config: {
+        rateLimit: authRateLimitConfig,
+      },
+    },
+    async (req, reply) => {
+      const parsedBody = studentCardLoginRequestSchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        throw zodErrorToAppError(parsedBody.error);
+      }
+
+      const schoolNumber = parsedBody.data.schoolNumber.trim();
+      const cardCode = parsedBody.data.cardCode.trim();
+      const normalizedSchoolCode = parsedBody.data.schoolCode
+        ?.trim()
+        .toUpperCase();
+
+      const invalidCredentials = () =>
+        new AppError(
+          401,
+          "INVALID_CREDENTIALS",
+          "Okul numarası veya kart kodu hatalı.",
+        );
+
+      let targetSchool:
+        | {
+            id: string;
+            code: string;
+            name: string;
+            logoDataUrl: string | null;
+          }
+        | undefined;
+
+      if (normalizedSchoolCode !== undefined) {
+        const [found] = await deps.db
+          .select({
+            id: schools.id,
+            code: schools.code,
+            name: schools.name,
+            logoDataUrl: schools.logoDataUrl,
+          })
+          .from(schools)
+          .where(sql`upper(${schools.code}) = ${normalizedSchoolCode}`)
+          .limit(1);
+        targetSchool = found;
+      } else {
+        const schoolRows = await deps.db
+          .select({
+            id: schools.id,
+            code: schools.code,
+            name: schools.name,
+            logoDataUrl: schools.logoDataUrl,
+          })
+          .from(schools)
+          .orderBy(asc(schools.name))
+          .limit(2);
+
+        if (schoolRows.length > 1) {
+          throw new AppError(
+            400,
+            "SCHOOL_CODE_REQUIRED",
+            "Lütfen okulunuzu seçin.",
+          );
+        }
+        targetSchool = schoolRows[0];
+      }
+
+      const throttleKey = `${targetSchool?.id ?? normalizedSchoolCode ?? "unknown"}:${schoolNumber.toUpperCase()}`;
+      const attempt = studentCardThrottle.begin(throttleKey);
+      if (!attempt.allowed) {
+        const retryAfterSeconds = Math.ceil(attempt.retryAfterMs / 1000);
+        reply.header("Retry-After", String(retryAfterSeconds));
+        throw new AppError(
+          429,
+          "RATE_LIMITED",
+          `Çok fazla başarısız giriş denemesi yapıldı. Lütfen ${retryAfterSeconds} saniye sonra tekrar deneyin.`,
+        );
+      }
+
+      let studentRow:
+        | {
+            id: string;
+            isActive: boolean;
+            cardCodeHash: string | null;
+            cardCodeIssuedAt: Date | null;
+          }
+        | undefined;
+      let codeValid: boolean;
+
+      try {
+        if (targetSchool) {
+          [studentRow] = await deps.db
+            .select({
+              id: students.id,
+              isActive: students.isActive,
+              cardCodeHash: students.cardCodeHash,
+              cardCodeIssuedAt: students.cardCodeIssuedAt,
+            })
+            .from(students)
+            .where(
+              and(
+                eq(students.schoolId, targetSchool.id),
+                eq(students.schoolNumber, schoolNumber),
+              ),
+            )
+            .limit(1);
+        }
+
+        // Always execute scrypt derivation to prevent timing-based school_number enumeration.
+        codeValid = await verifyStudentCardCode(
+          studentRow?.isActive ? studentRow.cardCodeHash : null,
+          cardCode,
+        );
+      } catch (err) {
+        attempt.release();
+        throw err;
+      }
+
+      if (
+        !targetSchool ||
+        !studentRow ||
+        !studentRow.isActive ||
+        !studentRow.cardCodeHash ||
+        !studentRow.cardCodeIssuedAt ||
+        !codeValid
+      ) {
+        throw invalidCredentials();
+      }
+
+      const rawRefreshToken = generateRefreshToken();
+      const tokenHash = hashRefreshToken(
+        rawRefreshToken,
+        deps.config.jwtRefreshSecret,
+      );
+      const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+
+      const session = await deps.db
+        .transaction(async (tx) => {
+          const [lockedStudent] = await tx
+            .select({
+              id: students.id,
+              userId: students.userId,
+              schoolNumber: students.schoolNumber,
+              firstName: students.firstName,
+              lastName: students.lastName,
+              isActive: students.isActive,
+              cardCodeHash: students.cardCodeHash,
+              cardCodeIssuedAt: students.cardCodeIssuedAt,
+            })
+            .from(students)
+            .where(
+              and(
+                eq(students.id, studentRow.id),
+                eq(students.schoolId, targetSchool.id),
+              ),
+            )
+            .for("update")
+            .limit(1);
+
+          if (
+            !lockedStudent ||
+            !lockedStudent.isActive ||
+            !lockedStudent.cardCodeHash ||
+            !lockedStudent.cardCodeIssuedAt ||
+            lockedStudent.cardCodeHash !== studentRow.cardCodeHash
+          ) {
+            throw invalidCredentials();
+          }
+
+          let userId: string;
+          let username: string;
+          let fullName = `${lockedStudent.firstName} ${lockedStudent.lastName}`.trim();
+          let permissions: Record<string, boolean> = {};
+
+          if (lockedStudent.userId !== null) {
+            const linkedMemberships = await tx
+              .select({
+                schoolId: memberships.schoolId,
+                role: memberships.role,
+                isActive: memberships.isActive,
+                permissionsJson: memberships.permissionsJson,
+              })
+              .from(memberships)
+              .where(eq(memberships.userId, lockedStudent.userId));
+
+            // Strictly refuse elevating any privileged or non-student account via card login.
+            if (linkedMemberships.some((m) => m.role !== "student")) {
+              throw invalidCredentials();
+            }
+
+            const schoolMembership = linkedMemberships.find(
+              (m) => m.schoolId === targetSchool.id,
+            );
+            if (!schoolMembership || !schoolMembership.isActive) {
+              throw invalidCredentials();
+            }
+
+            const [linkedUser] = await tx
+              .select({
+                id: users.id,
+                username: users.username,
+                fullName: users.fullName,
+                isActive: users.isActive,
+              })
+              .from(users)
+              .where(eq(users.id, lockedStudent.userId))
+              .limit(1);
+
+            if (!linkedUser || !linkedUser.isActive) {
+              throw invalidCredentials();
+            }
+
+            userId = linkedUser.id;
+            username = linkedUser.username;
+            fullName = linkedUser.fullName;
+            permissions = { ...(schoolMembership.permissionsJson ?? {}) };
+          } else {
+            const baseUsername = buildBaseStudentUsername(
+              targetSchool.code,
+              lockedStudent.schoolNumber,
+            );
+            let insertedUser:
+              | { id: string; username: string; fullName: string }
+              | undefined;
+
+            for (let tryIdx = 0; tryIdx < 8; tryIdx += 1) {
+              const suffix =
+                tryIdx === 0 ? "" : `.${crypto.randomBytes(3).toString("hex")}`;
+              const candidate = `${baseUsername.slice(0, 64 - suffix.length)}${suffix}`;
+
+              await tx.execute(sql`SAVEPOINT farabi_student_user_insert`);
+              try {
+                const [row] = await tx
+                  .insert(users)
+                  .values({
+                    username: candidate,
+                    email: null,
+                    // Unusable non-Argon2id sentinel; students cannot sign in with passwords.
+                    passwordHash: "!",
+                    mustChangePassword: false,
+                    fullName,
+                    isActive: true,
+                  })
+                  .returning({
+                    id: users.id,
+                    username: users.username,
+                    fullName: users.fullName,
+                  });
+                await tx.execute(
+                  sql`RELEASE SAVEPOINT farabi_student_user_insert`,
+                );
+                insertedUser = row;
+                break;
+              } catch (err) {
+                await tx.execute(
+                  sql`ROLLBACK TO SAVEPOINT farabi_student_user_insert`,
+                );
+                await tx.execute(
+                  sql`RELEASE SAVEPOINT farabi_student_user_insert`,
+                );
+                if (!isPgUniqueViolation(err)) {
+                  throw err;
+                }
+              }
+            }
+
+            if (!insertedUser) {
+              throw new AppError(
+                500,
+                "STUDENT_SESSION_PROVISION_FAILED",
+                "Öğrenci oturumu oluşturulamadı. Lütfen tekrar deneyin.",
+              );
+            }
+
+            await tx.insert(memberships).values({
+              schoolId: targetSchool.id,
+              userId: insertedUser.id,
+              role: "student",
+              isActive: true,
+            });
+
+            await tx
+              .update(students)
+              .set({
+                userId: insertedUser.id,
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(students.id, lockedStudent.id),
+                  eq(students.schoolId, targetSchool.id),
+                ),
+              );
+
+            userId = insertedUser.id;
+            username = insertedUser.username;
+            fullName = insertedUser.fullName;
+          }
+
+          const [insertedToken] = await tx
+            .insert(refreshTokens)
+            .values({
+              schoolId: targetSchool.id,
+              userId,
+              tokenHash,
+              expiresAt,
+            })
+            .returning({ id: refreshTokens.id });
+
+          // KVKK: never write schoolNumber, cardCode, or student names into audit_logs.
+          await tx.insert(auditLogs).values({
+            schoolId: targetSchool.id,
+            actorUserId: userId,
+            action: "AUTH_STUDENT_CARD_LOGIN",
+            entityType: "session",
+            entityId: insertedToken?.id ?? null,
+            metadataJson: {
+              role: "student",
+            },
+          });
+
+          return {
+            userId,
+            username,
+            fullName,
+            permissions,
+            cardCodeIssuedAt: lockedStudent.cardCodeIssuedAt.toISOString(),
+          };
+        })
+        .catch((err) => {
+          if (err instanceof AppError && err.statusCode === 401) {
+            throw err;
+          }
+          attempt.release();
+          throw err;
+        });
+
+      attempt.succeed();
+
+      const accessToken = await signAccessToken(
+        {
+          userId: session.userId,
+          schoolId: targetSchool.id,
+          role: "student",
+          cardCodeIssuedAt: session.cardCodeIssuedAt,
+        },
+        deps.config.jwtAccessSecret,
+      );
+
+      const payload = authResponseSchema.parse({
+        accessToken,
+        user: {
+          id: session.userId,
+          username: session.username,
+          fullName: session.fullName,
+          schoolId: targetSchool.id,
+          schoolCode: targetSchool.code,
+          schoolName: targetSchool.name,
+          schoolLogoDataUrl: targetSchool.logoDataUrl ?? null,
+          role: "student",
+          permissions: session.permissions,
+          mustChangePassword: false,
         },
       });
 
@@ -439,6 +872,50 @@ export async function registerAuthRoutes(
             };
           }
 
+          const isStudent = member.role === "student";
+          let studentCardCodeIssuedAt: string | undefined;
+          if (isStudent) {
+            const [studentRow] = await tx
+              .select({
+                isActive: students.isActive,
+                cardCodeHash: students.cardCodeHash,
+                cardCodeIssuedAt: students.cardCodeIssuedAt,
+              })
+              .from(students)
+              .where(
+                and(
+                  eq(students.schoolId, member.schoolId),
+                  eq(students.userId, member.userId),
+                ),
+              )
+              .limit(1);
+
+            if (
+              !studentRow ||
+              !studentRow.isActive ||
+              !studentRow.cardCodeHash ||
+              !studentRow.cardCodeIssuedAt
+            ) {
+              await tx
+                .update(refreshTokens)
+                .set({ revokedAt: now })
+                .where(
+                  and(
+                    eq(refreshTokens.userId, tokenRow.userId),
+                    eq(refreshTokens.schoolId, tokenRow.schoolId),
+                    isNull(refreshTokens.revokedAt),
+                  ),
+                );
+
+              return {
+                ok: false,
+                code: "INVALID_REFRESH_TOKEN",
+                message: "Kart kodu geçersiz veya yenilenmiş. Lütfen tekrar giriş yapın.",
+              };
+            }
+            studentCardCodeIssuedAt = studentRow.cardCodeIssuedAt.toISOString();
+          }
+
           let nextRawRefreshToken: string;
           if (retriedSuccessor !== null) {
             nextRawRefreshToken = retriedSuccessor;
@@ -478,6 +955,9 @@ export async function registerAuthRoutes(
               userId: member.userId,
               schoolId: member.schoolId,
               role: member.role,
+              ...(studentCardCodeIssuedAt !== undefined
+                ? { cardCodeIssuedAt: studentCardCodeIssuedAt }
+                : {}),
             },
             deps.config.jwtAccessSecret,
           );
@@ -496,7 +976,7 @@ export async function registerAuthRoutes(
               schoolLogoDataUrl: member.schoolLogoDataUrl ?? null,
               role: member.role,
               permissions: { ...(member.permissionsJson ?? {}) },
-              mustChangePassword: member.mustChangePassword,
+              mustChangePassword: isStudent ? false : member.mustChangePassword,
             },
           };
         },
@@ -622,7 +1102,15 @@ export async function registerAuthRoutes(
   app.post(
     "/api/v1/auth/change-password",
     {
-      preHandler: [deps.guards.requireAuth],
+      preHandler: [
+        deps.guards.requireAuth,
+        deps.guards.requireRole([
+          "school_admin",
+          "librarian",
+          "student_assistant",
+          "teacher",
+        ]),
+      ],
       config: {
         rateLimit: authRateLimitConfig,
       },

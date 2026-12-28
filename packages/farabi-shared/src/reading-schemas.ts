@@ -3,6 +3,7 @@ import { computeIsbn10CheckDigit, isbn10ToIsbn13 } from "./barcode";
 import { MATERIAL_TYPES } from "./constants";
 import { materialCoverResponseSchema } from "./cover-schemas";
 import { MAX_PUBLICATION_YEAR } from "./inventory-schemas";
+import { materialShelfSummaryItemSchema } from "./shelf-kiosk-schemas";
 
 export const READING_SHELVES = [
   "want_to_read",
@@ -512,6 +513,7 @@ export const discoverBookItemSchema = z.object({
   totalCopies: z.number().int().min(0),
   reasonLabel: z.string(),
   activityCount: z.number().int().min(0).optional(),
+  shelves: z.array(materialShelfSummaryItemSchema).optional(),
 });
 
 export type DiscoverBookItemDto = z.infer<typeof discoverBookItemSchema>;

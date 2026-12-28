@@ -109,7 +109,12 @@ test("librarian closes a loan as lost after confirming; the student sees it", as
   await expect(loanRow.getByTestId("loan-return-button")).toHaveCount(0);
 
   await page.getByTestId("logout-button").click();
-  await login(page, "synthetic.student");
+  await page.getByTestId("login-tab-student").click();
+  await page.getByTestId("login-school-number").fill("SYN-0901");
+  await page.getByTestId("login-card-code").fill(
+    process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+  );
+  await page.getByTestId("login-submit").click();
   await page.getByTestId("nav-my-loans").click();
   const loan = page
     .getByTestId("student-loans-list")
@@ -155,20 +160,39 @@ test("a lost book that turns up is kept for the student waiting for it", async (
   const assetCode = `FND-${runId}`;
   await login(page, "synthetic.librarian");
   await closeAsLost(page, await lendNewCopy(page, title, assetCode));
-  await page.getByTestId("logout-button").click();
 
-  await login(page, "synthetic.student");
-  await page.getByTestId("nav-browse").click();
-  await page.getByTestId("catalog-search").fill(title);
-  await page.getByTestId("catalog-search-submit").click();
-  await expect(page.getByTestId("catalog-table")).toContainText(title);
-  await page.getByTestId("material-detail-button").first().click();
-  await page.getByTestId("student-reserve-button").click();
-  await expect(page.getByTestId("material-action-success")).toContainText("Sıra: #1");
-  await expect(page.getByTestId("copy-found-button")).toHaveCount(0);
-  await page.getByTestId("logout-button").click();
+  // Librarian places a reservation for SYN-0901 via API (student portal is strictly read-only)
+  const libLoginRes = await page.request.post("/api/v1/auth/login", {
+    data: {
+      username: "synthetic.librarian",
+      password: process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!",
+      loginScope: "staff",
+    },
+  });
+  const { accessToken: libToken } = (await libLoginRes.json()) as {
+    accessToken: string;
+  };
+  const stuRes = await page.request.get("/api/v1/students?q=SYN-0901&limit=5", {
+    headers: { authorization: `Bearer ${libToken}` },
+  });
+  const studentId = (
+    (await stuRes.json()) as {
+      items: Array<{ id: string; schoolNumber: string }>;
+    }
+  ).items.find((s) => s.schoolNumber === "SYN-0901")!.id;
+  const matRes = await page.request.get(
+    `/api/v1/catalog?q=${encodeURIComponent(title)}&limit=5`,
+    { headers: { authorization: `Bearer ${libToken}` } },
+  );
+  const schoolMaterialId = (
+    (await matRes.json()) as { items: Array<{ schoolMaterialId: string }> }
+  ).items[0]!.schoolMaterialId;
+  const reserveRes = await page.request.post("/api/v1/reservations", {
+    headers: { authorization: `Bearer ${libToken}` },
+    data: { schoolMaterialId, studentId },
+  });
+  expect(reserveRes.status()).toBe(201);
 
-  await login(page, "synthetic.librarian");
   const row = await openCopy(page, assetCode);
   await expect(row).toContainText("Kayıp");
   await row.getByTestId("copy-found-button").click();

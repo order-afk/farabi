@@ -18,12 +18,10 @@ import { BarcodeLookupBar } from "./BarcodeLookupBar";
 import {
   BookmarkIcon,
   BranchesIcon,
-  CardIcon,
   CatalogIcon,
   CloseIcon,
   DeskIcon,
   FarabiMarkIcon,
-  HomeIcon,
   KeyIcon,
   LoansIcon,
   LogoutIcon,
@@ -40,20 +38,18 @@ import {
 import { ModalDialog } from "./ModalDialog";
 import { ThemeToggle } from "./ThemeToggle";
 import { PasswordChangeForm } from "./PasswordChangeForm";
-import { StudentSummaryStrip } from "./StudentSummaryStrip";
 import { SchoolLogoBadge } from "./SchoolLogoBadge";
 
 const CatalogPage = lazy(() => import("./CatalogPage"));
 const CirculationDeskPage = lazy(() => import("./CirculationDeskPage"));
 const LoansPage = lazy(() => import("./LoansPage"));
 const MaterialDetailPage = lazy(() => import("./MaterialDetailPage"));
-const MyLibraryCardPage = lazy(() => import("./MyLibraryCardPage"));
 const OpsSettingsPage = lazy(() => import("./OpsSettingsPage"));
 const ReportsPage = lazy(() => import("./ReportsPage"));
 const ReservationsPage = lazy(() => import("./ReservationsPage"));
-const StudentLibraryPage = lazy(() => import("./StudentLibraryPage"));
 const StudentLoansPage = lazy(() => import("./StudentLoansPage"));
-const StudentReadingHomePage = lazy(() => import("./StudentReadingHomePage"));
+const StudentPopularBooksPage = lazy(() => import("./StudentPopularBooksPage"));
+const StudentReadBooksPage = lazy(() => import("./StudentReadBooksPage"));
 const StudentsPage = lazy(() => import("./StudentsPage"));
 const TeachersPage = lazy(() => import("./TeachersPage"));
 const TransferAndLabelsPage = lazy(() => import("./TransferAndLabelsPage"));
@@ -145,34 +141,22 @@ function getNavGroupsForRole(role: UserRole): ReadonlyArray<NavGroup> {
         label: "Öğrenci Modu",
         items: [
           {
-            id: "reading-home",
-            label: "Okuma Alanım",
-            shortLabel: "Okuma",
-            icon: HomeIcon,
-          },
-          {
-            id: "my-library",
-            label: "Kitaplığım",
-            shortLabel: "Kitaplık",
+            id: "read-books",
+            label: "Okuduklarım",
+            shortLabel: "Okuduklarım",
             icon: BookmarkIcon,
           },
           {
-            id: "browse",
-            label: "Katalog ve Keşif",
-            shortLabel: "Keşfet",
-            icon: CatalogIcon,
-          },
-          {
             id: "my-loans",
-            label: "Ödünçlerim ve Rezervasyonlarım",
+            label: "Ödünç & Rezervasyonlarım",
             shortLabel: "Ödünç",
             icon: LoansIcon,
           },
           {
-            id: "my-card",
-            label: "Dijital Kartım",
-            shortLabel: "Kartım",
-            icon: CardIcon,
+            id: "popular-books",
+            label: "Okulda Popüler Kitaplar",
+            shortLabel: "Popüler",
+            icon: CatalogIcon,
           },
         ],
       },
@@ -510,7 +494,6 @@ export function AppShell({
           schoolMaterialId={selectedMaterialId}
           isDeskRole={isLibrarianMode}
           canMutate={canMutateInventory}
-          isStudent={isStudent}
           onBack={() => setSelectedMaterialId(null)}
         />
       );
@@ -546,21 +529,22 @@ export function AppShell({
       );
     }
 
+    if (isStudent) {
+      if (activeSection === "my-loans") {
+        return <StudentLoansPage />;
+      }
+      if (activeSection === "popular-books") {
+        return <StudentPopularBooksPage />;
+      }
+      return <StudentReadBooksPage />;
+    }
+
     if (activeSection === "catalog" || activeSection === "browse") {
       return (
-        <>
-          {isStudent && (
-            <StudentSummaryStrip
-              fullName={user.fullName}
-              onNavigate={(target) => handleNavClick(target)}
-            />
-          )}
-          <CatalogPage
-            canMutate={canMutateInventory}
-            isStudent={isStudent}
-            onSelectMaterial={handleOpenMaterial}
-          />
-        </>
+        <CatalogPage
+          canMutate={canMutateInventory}
+          onSelectMaterial={handleOpenMaterial}
+        />
       );
     }
 
@@ -594,39 +578,9 @@ export function AppShell({
       );
     }
 
-    if (activeSection === "reading-home" && isStudent) {
-      return (
-        <StudentReadingHomePage
-          fullName={user.fullName}
-          onNavigate={(target) => handleNavClick(target)}
-        />
-      );
-    }
-
-    if (activeSection === "my-library" && isStudent) {
-      return <StudentLibraryPage />;
-    }
-
-    if (activeSection === "my-loans" && isStudent) {
-      return (
-        <StudentLoansPage
-          studentFullName={user.fullName}
-          onNavigate={(target) => handleNavClick(target)}
-          onNavigateToCatalog={() => handleNavClick("browse")}
-        />
-      );
-    }
-
-    if (activeSection === "my-card" && isStudent) {
-      return (
-        <MyLibraryCardPage schoolLogoDataUrl={user.schoolLogoDataUrl ?? null} />
-      );
-    }
-
     return (
       <CatalogPage
         canMutate={canMutateInventory}
-        isStudent={isStudent}
         onSelectMaterial={handleOpenMaterial}
       />
     );
@@ -736,15 +690,17 @@ export function AppShell({
                   </span>
                 </div>
                 <ThemeToggle compact />
-                <button
-                  type="button"
-                  onClick={handleOpenChangePassword}
-                  data-testid="change-password-button"
-                  className="farabi-btn-secondary inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                >
-                  <KeyIcon width={15} height={15} />
-                  <span>Parola Değiştir</span>
-                </button>
+                {!isStudent && (
+                  <button
+                    type="button"
+                    onClick={handleOpenChangePassword}
+                    data-testid="change-password-button"
+                    className="farabi-btn-secondary inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <KeyIcon width={15} height={15} />
+                    <span>Parola Değiştir</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleLogoutClick}
@@ -850,15 +806,17 @@ export function AppShell({
 
                     <div className="space-y-1.5">
                       <ThemeToggle className="w-full" />
-                      <button
-                        type="button"
-                        onClick={handleOpenChangePassword}
-                        data-testid="change-password-button"
-                        className="farabi-btn-secondary w-full inline-flex items-center justify-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium cursor-pointer"
-                      >
-                        <KeyIcon width={16} height={16} />
-                        <span>Parola Değiştir</span>
-                      </button>
+                      {!isStudent && (
+                        <button
+                          type="button"
+                          onClick={handleOpenChangePassword}
+                          data-testid="change-password-button"
+                          className="farabi-btn-secondary w-full inline-flex items-center justify-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium cursor-pointer"
+                        >
+                          <KeyIcon width={16} height={16} />
+                          <span>Parola Değiştir</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleLogoutClick}
@@ -926,7 +884,7 @@ export function AppShell({
         <nav
           aria-label="Mobil Öğrenci Menüsü"
           data-testid="student-bottom-nav"
-          className="no-print fixed bottom-0 left-0 right-0 z-40 border-t grid grid-cols-5"
+          className="no-print fixed bottom-0 left-0 right-0 z-40 border-t grid grid-cols-3"
           style={{
             backgroundColor: "var(--farabi-surface)",
             borderColor: "var(--farabi-border)",
@@ -969,7 +927,7 @@ export function AppShell({
       )}
 
       {/* Self-service change password modal */}
-      {showChangePassword && (
+      {!isStudent && showChangePassword && (
         <ModalDialog
           labelledBy="change-password-modal-title"
           onClose={closeChangePasswordModal}

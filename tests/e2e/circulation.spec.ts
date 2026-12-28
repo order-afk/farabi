@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "./fixtures";
 
 const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
-const SYNTHETIC_STUDENT_USERNAME = "synthetic.student";
 const SYNTHETIC_STUDENT_CARD_ALFA = "frb_card_synthetic_pilot_card_0001_alfa";
 const SYNTHETIC_STUDENT_CARD_BETA = "frb_card_synthetic_pilot_card_0002_beta";
 const SYNTHETIC_DEV_PASSWORD =
@@ -99,9 +98,14 @@ test.describe("FARABİ Circulation Desk, Loans & Reservations E2E", () => {
 
     // 4. Logout and login as student — verify read-only self-service view
     await page.getByTestId("logout-button").click();
-    await expect(page.getByTestId("login-username")).toBeVisible();
+    await expect(page.getByTestId("login-tab-student")).toBeVisible();
 
-    await login(page, SYNTHETIC_STUDENT_USERNAME);
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
+    await page.getByTestId("login-submit").click();
     await expect(page.getByTestId("nav-student-mode")).toBeVisible();
     await expect(page.getByTestId("nav-circulation")).toHaveCount(0);
     await expect(page.getByTestId("barcode-input")).toHaveCount(0);
@@ -152,25 +156,65 @@ test.describe("FARABİ Circulation Desk, Loans & Reservations E2E", () => {
       "Ödünç verildi",
     );
 
-    // 2. Student Alfa (synthetic.student) logs in and reserves the all-loaned material
+    // 2. Librarian places a reservation for SYN-0901 (student portal is strictly read-only)
+    const libLoginRes = await page.request.post("/api/v1/auth/login", {
+      data: {
+        username: SYNTHETIC_LIBRARIAN_USERNAME,
+        password: SYNTHETIC_DEV_PASSWORD,
+        loginScope: "staff",
+      },
+    });
+    expect(libLoginRes.ok()).toBe(true);
+    const { accessToken: libToken } = (await libLoginRes.json()) as {
+      accessToken: string;
+    };
+    const stuSearchRes = await page.request.get(
+      "/api/v1/students?q=SYN-0901&limit=5",
+      { headers: { authorization: `Bearer ${libToken}` } },
+    );
+    expect(stuSearchRes.ok()).toBe(true);
+    const stuItems = (
+      (await stuSearchRes.json()) as {
+        items: Array<{ id: string; schoolNumber: string }>;
+      }
+    ).items;
+    const studentAlfaId = stuItems.find((s) => s.schoolNumber === "SYN-0901")!.id;
+
+    const matSearchRes = await page.request.get(
+      `/api/v1/catalog?q=${encodeURIComponent(materialTitle)}&limit=5`,
+      { headers: { authorization: `Bearer ${libToken}` } },
+    );
+    expect(matSearchRes.ok()).toBe(true);
+    const schoolMaterialId = (
+      (await matSearchRes.json()) as {
+        items: Array<{ schoolMaterialId: string }>;
+      }
+    ).items[0]!.schoolMaterialId;
+
+    const reserveRes = await page.request.post("/api/v1/reservations", {
+      headers: { authorization: `Bearer ${libToken}` },
+      data: { schoolMaterialId, studentId: studentAlfaId },
+    });
+    expect(reserveRes.status()).toBe(201);
+
+    // Student Alfa logs in with 6-digit card code and sees reservation read-only
     await page.getByTestId("logout-button").click();
-    await login(page, SYNTHETIC_STUDENT_USERNAME);
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
+    await page.getByTestId("login-submit").click();
     await expect(page.getByTestId("nav-student-mode")).toBeVisible();
-    await page.getByTestId("nav-browse").click();
-
-    await page.getByTestId("catalog-search").fill(materialTitle);
-    await page.getByTestId("catalog-search-submit").click();
-    await expect(page.getByTestId("catalog-table")).toContainText(materialTitle);
-    await expect(page.getByTestId("catalog-table")).toContainText("Müsait: 0/1");
-
-    await page.getByTestId("material-detail-button").first().click();
-    await expect(page.getByTestId("material-detail-title")).toHaveText(
+    await page.getByTestId("nav-my-loans").click();
+    await expect(page.getByTestId("student-reservations-list")).toContainText(
       materialTitle,
     );
-    await page.getByTestId("student-reserve-button").click();
-    await expect(page.getByTestId("material-action-success")).toContainText(
-      "Sıra: #1",
-    );
+    await expect(
+      page.getByTestId("student-loans-page").getByRole("button", {
+        name: /İptal|Rezerve|Süre Uzat/i,
+      }),
+    ).toHaveCount(0);
 
     // 3. Librarian switches to Return mode and performs a 1-scan USB HID return burst
     await page.getByTestId("logout-button").click();

@@ -48,11 +48,7 @@ export async function registerReservationRoutes(
     {
       preHandler: [
         deps.guards.requireAuth,
-        deps.guards.requireRole([
-          "school_admin",
-          "librarian",
-          "student",
-        ]),
+        deps.guards.requireRole(["school_admin", "librarian"]),
       ],
     },
     async (req, reply) => {
@@ -68,11 +64,7 @@ export async function registerReservationRoutes(
     {
       preHandler: [
         deps.guards.requireAuth,
-        deps.guards.requireRole([
-          "school_admin",
-          "librarian",
-          "student",
-        ]),
+        deps.guards.requireRole(["school_admin", "librarian"]),
       ],
     },
     async (req, reply) => {

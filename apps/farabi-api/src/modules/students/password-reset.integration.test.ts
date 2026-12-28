@@ -16,6 +16,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -36,6 +37,8 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
 
   let librarianTokenA: string;
   let assistantTokenA: string;
+  let assistantUserIdA: string;
+  let assistantUsernameA: string;
   let studentTokenA: string;
   let adminTokenB: string;
 
@@ -135,6 +138,8 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
     const stuUserA = await createUser(schoolAId, "student", "stu-a");
     const adminUserB = await createUser(schoolBId, "school_admin", "admin-b");
 
+    assistantUserIdA = astUserA.id;
+    assistantUsernameA = astUserA.username;
     existingStudentUserId = stuUserA.id;
     existingStudentUsername = stuUserA.username;
 
@@ -143,9 +148,6 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
     ).json<{ accessToken: string }>().accessToken;
     assistantTokenA = (
       await loginRaw(astUserA.username, INITIAL_PASSWORD)
-    ).json<{ accessToken: string }>().accessToken;
-    studentTokenA = (
-      await loginRaw(stuUserA.username, INITIAL_PASSWORD)
     ).json<{ accessToken: string }>().accessToken;
     adminTokenB = (
       await loginRaw(adminUserB.username, INITIAL_PASSWORD)
@@ -165,6 +167,13 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
       })
       .returning({ id: students.id });
     existingStudentId = linkedStudent!.id;
+
+    const stuCardLogin = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      studentId: existingStudentId,
+    });
+    expect(stuCardLogin.res.statusCode).toBe(200);
+    studentTokenA = stuCardLogin.accessToken;
 
     const [unlinkedStudent] = await db
       .insert(students)
@@ -256,7 +265,7 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
     expect(staffTargetRes.statusCode).toBe(403);
   });
 
-  it("provisions an account for an unlinked student and returns temporary password once", async () => {
+  it("provisions an account for an unlinked student, returns no-store response, and refuses password login for student role", async () => {
     const res = await app.inject({
       method: "POST",
       url: `/api/v1/students/${unlinkedStudentId}/reset-password`,
@@ -270,9 +279,12 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
     expect(parsed.createdAccount).toBe(true);
     expect(parsed.studentId).toBe(unlinkedStudentId);
 
-    // Provisioned student can immediately log in with temporary password
+    // Student role uses 6-digit card-code login only; password login is rejected with generic 401
     const loginRes = await loginRaw(parsed.username, parsed.temporaryPassword);
-    expect(loginRes.statusCode).toBe(200);
+    expect(loginRes.statusCode).toBe(401);
+    expect(loginRes.json()).toMatchObject({
+      error: { code: "INVALID_CREDENTIALS" },
+    });
 
     // Audit log contains zero password, username, or student PII
     const [latestAudit] = await db
@@ -295,7 +307,7 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
     expect(metaStr).not.toContain(parsed.username);
   });
 
-  it("resets existing student password, revokes active refresh tokens, and supports self-service change-password", async () => {
+  it("revokes active student sessions on reset, blocks student change-password with 403, and allows student_assistant change-password", async () => {
     // Ensure student has at least one active refresh token before reset
     const activeBefore = await db
       .select({ id: refreshTokens.id })
@@ -307,6 +319,18 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
         ),
       );
     expect(activeBefore.length).toBeGreaterThan(0);
+
+    // Student role cannot call self-service change-password (403)
+    const studentChangeRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/change-password",
+      headers: { authorization: `Bearer ${studentTokenA}` },
+      payload: {
+        currentPassword: INITIAL_PASSWORD,
+        newPassword: "NewStrongPassword2026!",
+      },
+    });
+    expect(studentChangeRes.statusCode).toBe(403);
 
     const resetRes = await app.inject({
       method: "POST",
@@ -332,27 +356,18 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
       );
     expect(activeAfter.length).toBe(0);
 
-    // Old password fails
-    const oldLoginRes = await loginRaw(
-      existingStudentUsername,
-      INITIAL_PASSWORD,
-    );
-    expect(oldLoginRes.statusCode).toBe(401);
-
-    // Temporary password succeeds
+    // Student password login remains refused even with the temporary password
     const tempLoginRes = await loginRaw(
       existingStudentUsername,
       resetData.temporaryPassword,
     );
-    expect(tempLoginRes.statusCode).toBe(200);
-    const studentTempAccessToken =
-      tempLoginRes.json<{ accessToken: string }>().accessToken;
+    expect(tempLoginRes.statusCode).toBe(401);
 
-    // Self-service change-password rejects wrong current password
+    // Self-service change-password still works for student_assistant
     const wrongCurrentRes = await app.inject({
       method: "POST",
       url: "/api/v1/auth/change-password",
-      headers: { authorization: `Bearer ${studentTempAccessToken}` },
+      headers: { authorization: `Bearer ${assistantTokenA}` },
       payload: {
         currentPassword: "WrongPassword1!",
         newPassword: "NewStrongPassword2026!",
@@ -360,31 +375,26 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
     });
     expect(wrongCurrentRes.statusCode).toBe(400);
 
-    // Self-service change-password succeeds with valid current password
     const chosenPassword = "NewStrongPassword2026!";
     const changeRes = await app.inject({
       method: "POST",
       url: "/api/v1/auth/change-password",
-      headers: { authorization: `Bearer ${studentTempAccessToken}` },
+      headers: { authorization: `Bearer ${assistantTokenA}` },
       payload: {
-        currentPassword: resetData.temporaryPassword,
+        currentPassword: INITIAL_PASSWORD,
         newPassword: chosenPassword,
       },
     });
     expect(changeRes.statusCode).toBe(200);
     expect(changeRes.headers["cache-control"]).toBe("no-store");
 
-    // Temporary password no longer works; chosen password works
-    const oldTempRes = await loginRaw(
-      existingStudentUsername,
-      resetData.temporaryPassword,
+    expect((await loginRaw(assistantUsernameA, INITIAL_PASSWORD)).statusCode).toBe(
+      401,
     );
-    expect(oldTempRes.statusCode).toBe(401);
+    expect((await loginRaw(assistantUsernameA, chosenPassword)).statusCode).toBe(
+      200,
+    );
 
-    const newLoginRes = await loginRaw(existingStudentUsername, chosenPassword);
-    expect(newLoginRes.statusCode).toBe(200);
-
-    // Non-PII audit log written for password change
     const [changeAudit] = await db
       .select()
       .from(auditLogs)
@@ -392,7 +402,7 @@ describe("Student Password Reset & Self-Service Change Password Integration (Pos
         and(
           eq(auditLogs.schoolId, schoolAId),
           eq(auditLogs.action, "auth.password_changed"),
-          eq(auditLogs.actorUserId, existingStudentUserId),
+          eq(auditLogs.actorUserId, assistantUserIdA),
         ),
       )
       .orderBy(desc(auditLogs.createdAt))

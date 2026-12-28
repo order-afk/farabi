@@ -12,6 +12,7 @@ import {
 } from "../../db/index";
 import { hashRefreshToken, REFRESH_RETRY_WINDOW_MS } from "./crypto";
 import { REFRESH_COOKIE_NAME, REFRESH_COOKIE_PATH } from "./routes";
+import { loginStudentByCard } from "./student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -404,18 +405,11 @@ describe("Fastify 5 Auth & RBAC integration against PostgreSQL 16", () => {
       role: "librarian",
     });
 
-    const studentLogin = await app.inject({
-      method: "POST",
-      url: "/api/v1/auth/login",
-      payload: {
-        username: "synthetic.student",
-        password: SEED_PASSWORD,
-      },
+    const studentLogin = await loginStudentByCard(app, db, {
+      username: "synthetic.student",
     });
-    expect(studentLogin.statusCode).toBe(200);
-    const studentToken = (
-      studentLogin.json() as { accessToken: string }
-    ).accessToken;
+    expect(studentLogin.res.statusCode).toBe(200);
+    const studentToken = studentLogin.accessToken;
 
     const studentPing = await app.inject({
       method: "GET",

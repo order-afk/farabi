@@ -29,7 +29,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
-import { signAccessToken } from "../auth/crypto";
+import { hashStudentCardCode, signAccessToken } from "../auth/crypto";
 import { searchMatches } from "../inventory-helpers";
 
 const ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
@@ -190,7 +190,17 @@ describe.each([
     };
     const student = await createUser("arama.ogrencisi", "student");
     const librarian = await createUser("arama.kutuphanecisi", "librarian");
-    token = student.accessToken;
+    const cardCodeIssuedAt = new Date();
+    const cardCodeHash = await hashStudentCardCode("246810");
+    token = await signAccessToken(
+      {
+        userId: student.id,
+        schoolId: own!.id,
+        role: "student",
+        cardCodeIssuedAt: cardCodeIssuedAt.toISOString(),
+      },
+      ACCESS_SECRET,
+    );
     librarianToken = librarian.accessToken;
 
     for (const schoolId of [own!.id, other!.id]) {
@@ -216,13 +226,17 @@ describe.each([
       const studentRows = await db
         .insert(students)
         .values(
-          STUDENTS.map((entry, i) => ({
-            ...entry,
-            schoolId,
-            userId: schoolId === own!.id && i === 0 ? student.id : null,
-            grade: "9",
-            section: "A",
-          })),
+          STUDENTS.map((entry, i) => {
+            const isLinked = schoolId === own!.id && i === 0;
+            return {
+              ...entry,
+              schoolId,
+              userId: isLinked ? student.id : null,
+              grade: "9",
+              section: "A",
+              ...(isLinked ? { cardCodeHash, cardCodeIssuedAt } : {}),
+            };
+          }),
         )
         .returning({ id: students.id });
       await db.insert(loans).values(

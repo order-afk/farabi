@@ -21,13 +21,18 @@ import {
   type LibraryUnitType,
   type UserRole,
 } from "../../apps/farabi-api/src/db/index";
-import { hashPassword } from "../../apps/farabi-api/src/modules/auth/crypto";
+import {
+  hashPassword,
+  hashStudentCardCode,
+} from "../../apps/farabi-api/src/modules/auth/crypto";
 
 /**
  * Synthetic development-only fallback password for local/CI testing.
  * Never execute this seed script against a production environment.
  */
 const SYNTHETIC_DEV_FALLBACK_PASSWORD = "FarabiDev2026!";
+const SYNTHETIC_STUDENT_CARD_CODE =
+  process.env.SEED_STUDENT_CARD_CODE?.trim() || "246810";
 
 const PILOT_SCHOOL = {
   code: "DZC-FARABI-AL",
@@ -86,6 +91,7 @@ const SYNTHETIC_STUDENTS: ReadonlyArray<{
   grade: string;
   section: string;
   cardToken: string;
+  cardBarcode: string;
   linkedUsername?: string;
 }> = [
   {
@@ -95,6 +101,7 @@ const SYNTHETIC_STUDENTS: ReadonlyArray<{
     grade: "9",
     section: "A",
     cardToken: "frb_card_synthetic_pilot_card_0001_alfa",
+    cardBarcode: "STD0901",
     linkedUsername: "synthetic.student",
   },
   {
@@ -104,6 +111,7 @@ const SYNTHETIC_STUDENTS: ReadonlyArray<{
     grade: "10",
     section: "B",
     cardToken: "frb_card_synthetic_pilot_card_0002_beta",
+    cardBarcode: "STD1002",
   },
   {
     schoolNumber: "SYN-1103",
@@ -112,6 +120,7 @@ const SYNTHETIC_STUDENTS: ReadonlyArray<{
     grade: "11",
     section: "C",
     cardToken: "frb_card_synthetic_pilot_card_0003_gama",
+    cardBarcode: "STD1103",
   },
 ];
 
@@ -224,6 +233,10 @@ export async function runPilotSeed(): Promise<void> {
       ? process.env.SEED_DEFAULT_PASSWORD
       : SYNTHETIC_DEV_FALLBACK_PASSWORD;
   const syntheticPasswordHash = await hashPassword(rawSeedPassword);
+  const syntheticCardCodeHash = await hashStudentCardCode(
+    SYNTHETIC_STUDENT_CARD_CODE,
+  );
+  const cardCodeIssuedAt = new Date();
 
   const { pool, db } = createDbClient(connectionString);
 
@@ -347,6 +360,9 @@ export async function runPilotSeed(): Promise<void> {
             grade: studentSpec.grade,
             section: studentSpec.section,
             isActive: true,
+            cardCodeHash: syntheticCardCodeHash,
+            cardCodeIssuedAt,
+            cardBarcode: studentSpec.cardBarcode,
           })
           .onConflictDoUpdate({
             target: [students.schoolId, students.schoolNumber],
@@ -357,6 +373,9 @@ export async function runPilotSeed(): Promise<void> {
               grade: studentSpec.grade,
               section: studentSpec.section,
               isActive: true,
+              cardCodeHash: syntheticCardCodeHash,
+              cardCodeIssuedAt,
+              cardBarcode: studentSpec.cardBarcode,
               updatedAt: new Date(),
             },
           })

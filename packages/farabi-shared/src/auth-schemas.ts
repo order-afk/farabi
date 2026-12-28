@@ -13,6 +13,12 @@ export const USER_ROLE_LABELS_TR: Record<UserRole, string> = {
   student: "Öğrenci",
 } as const;
 
+export const LOGIN_SCOPES = ["staff", "teacher"] as const;
+export type LoginScope = (typeof LOGIN_SCOPES)[number];
+export const loginScopeSchema = z.enum(LOGIN_SCOPES, {
+  error: "Geçersiz giriş türü.",
+});
+
 export const loginRequestSchema = z.object({
   username: z
     .string({ error: "Kullanıcı adı zorunludur." })
@@ -29,9 +35,45 @@ export const loginRequestSchema = z.object({
     .min(1, "Okul kodu boş bırakılamaz.")
     .max(64, "Okul kodu en fazla 64 karakter olabilir.")
     .optional(),
+  loginScope: loginScopeSchema.optional(),
 });
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
+
+export const studentCardLoginRequestSchema = z.object({
+  schoolNumber: z
+    .string({ error: "Okul numarası zorunludur." })
+    .trim()
+    .min(1, "Okul numarası zorunludur.")
+    .max(64, "Okul numarası en fazla 64 karakter olabilir."),
+  cardCode: z
+    .string({ error: "Kart kodu zorunludur." })
+    .trim()
+    .regex(/^\d{6}$/, "Kart kodu tam olarak 6 rakam olmalıdır."),
+  schoolCode: z
+    .string({ error: "Okul kodu geçerli bir metin olmalıdır." })
+    .trim()
+    .min(1, "Okul kodu boş bırakılamaz.")
+    .max(64, "Okul kodu en fazla 64 karakter olabilir.")
+    .optional(),
+});
+
+export type StudentCardLoginRequest = z.infer<
+  typeof studentCardLoginRequestSchema
+>;
+
+export const loginSchoolOptionSchema = z.object({
+  code: z.string().min(1),
+  name: z.string().min(1),
+});
+
+export type LoginSchoolOption = z.infer<typeof loginSchoolOptionSchema>;
+
+export const loginSchoolsResponseSchema = z.object({
+  schools: z.array(loginSchoolOptionSchema),
+});
+
+export type LoginSchoolsResponse = z.infer<typeof loginSchoolsResponseSchema>;
 
 export const authUserSchema = z.object({
   id: z.string({ error: "Kullanıcı kimliği zorunludur." }).uuid("Geçersiz kullanıcı kimliği."),

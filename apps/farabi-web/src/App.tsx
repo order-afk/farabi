@@ -180,7 +180,7 @@ export function App() {
     );
   }
 
-  if (user.mustChangePassword) {
+  if (user.mustChangePassword && user.role !== "student") {
     return (
       <TemporaryPasswordPage
         user={user}

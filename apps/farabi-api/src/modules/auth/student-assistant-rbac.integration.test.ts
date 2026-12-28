@@ -35,7 +35,9 @@ const ALLOWED_FOR_ASSISTANT = [
 /** Routes that need no login at all, so no role can be refused. */
 const PUBLIC_ROUTES = [
   "GET /health",
+  "GET /api/v1/auth/schools",
   "POST /api/v1/auth/login",
+  "POST /api/v1/auth/student-card-login",
   "POST /api/v1/auth/logout",
   "POST /api/v1/auth/refresh",
   "GET /api/v1/kiosk/:schoolCode/overview",

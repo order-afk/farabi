@@ -21,6 +21,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 import { sanitizeExcelFormulaCell } from "../meb-transfer/service";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
@@ -113,7 +114,9 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
     // Authenticate School A seeded users
     librarianTokenA = await loginAs("synthetic.librarian");
     assistantTokenA = await loginAs("synthetic.student.assistant");
-    studentTokenA = await loginAs("synthetic.student");
+    studentTokenA = (
+      await loginStudentByCard(app, db, { username: "synthetic.student" })
+    ).accessToken;
 
     const meRes = await app.inject({
       method: "GET",

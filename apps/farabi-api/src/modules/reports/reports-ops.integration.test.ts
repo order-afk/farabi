@@ -30,6 +30,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -200,7 +201,6 @@ describe("Reports, Policy, Audit Feed & Safe Backup Snapshot Integration (Postgr
     adminTokenA = await loginAs(adminUserA.username);
     librarianTokenA = await loginAs(libUserA.username);
     assistantTokenA = await loginAs(astUserA.username);
-    studentTokenA = await loginAs(stuUserA.username);
     teacherTokenA = await loginAs(tchUserA.username);
     adminTokenB = await loginAs(adminUserB.username);
 
@@ -219,6 +219,13 @@ describe("Reports, Policy, Audit Feed & Safe Backup Snapshot Integration (Postgr
       })
       .returning({ id: students.id });
     studentA1Id = sA1!.id;
+
+    studentTokenA = (
+      await loginStudentByCard(app, db, {
+        schoolId: schoolAId,
+        studentId: studentA1Id,
+      })
+    ).accessToken;
 
     const [sA2] = await db
       .insert(students)

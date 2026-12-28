@@ -50,14 +50,6 @@ test.describe("Covers that the server finds online", () => {
     await api.dispose();
   });
 
-  const coverWidth = (page: Page, testId: string, title: string) =>
-    page
-      .getByTestId(testId)
-      .filter({ hasText: title })
-      .getByTestId("book-cover-image")
-      .first()
-      .evaluate((img: HTMLImageElement) => img.naturalWidth);
-
   test("an administrator fills in the missing covers, and they show in the catalog and in Keşfet", async ({
     page,
   }) => {
@@ -104,30 +96,22 @@ test.describe("Covers that the server finds online", () => {
       `${matched + skipped} / ${matched + skipped}`,
     );
 
-    await page.getByTestId("logout-button").first().click();
-    await login(page, "synthetic.student");
-    await page.getByTestId("nav-browse").click();
-    const discover = page.getByTestId("student-discover-section");
-    await discover.getByTestId("discover-tab-recent").click();
-    const discovered = discover.getByRole("button", { name: newest }).first();
-    await discovered.scrollIntoViewIfNeeded();
+    await page.goto("/?kiosk=DZC-FARABI-AL");
+    await expect(page.getByTestId("kiosk-page")).toBeVisible();
+    await page.getByTestId("kiosk-search-input").fill(tag);
+    await page.getByTestId("kiosk-search-submit").click();
+    const cards = page.getByTestId("kiosk-result-card");
+    await expect(cards).toHaveCount(KNOWN_COUNT + 1);
     await expect
       .poll(() =>
-        discovered
+        cards
+          .filter({ hasText: newest })
           .getByTestId("book-cover-image")
           .evaluate((img: HTMLImageElement) => img.naturalWidth),
       )
       .toBe(60);
-
-    await page.getByTestId("catalog-search").fill(tag);
-    await page.getByTestId("catalog-search-submit").click();
-    await expect(page.getByTestId("discovery-book-card")).toHaveCount(KNOWN_COUNT + 1);
-    await expect.poll(() => coverWidth(page, "discovery-book-card", newest)).toBe(60);
     await expect(
-      page
-        .getByTestId("discovery-book-card")
-        .filter({ hasText: typo })
-        .getByTestId("book-cover"),
+      cards.filter({ hasText: typo }).getByTestId("book-cover"),
     ).toHaveAttribute("data-has-image", "false");
     expect(outside).toEqual([]);
   });

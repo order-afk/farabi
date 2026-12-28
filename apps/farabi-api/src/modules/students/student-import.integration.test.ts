@@ -23,6 +23,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -124,7 +125,9 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
 
     librarianTokenA = await loginAs("synthetic.librarian");
     assistantTokenA = await loginAs("synthetic.student.assistant");
-    studentTokenA = await loginAs("synthetic.student");
+    studentTokenA = (
+      await loginStudentByCard(app, db, { username: "synthetic.student" })
+    ).accessToken;
 
     const meRes = await app.inject({
       method: "GET",

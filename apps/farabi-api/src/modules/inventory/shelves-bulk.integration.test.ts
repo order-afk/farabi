@@ -20,6 +20,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const PASSWORD = "ShelfBulkTestPassword!2026";
 const BULK = "/api/v1/inventory/shelves/bulk";
@@ -78,6 +79,16 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
     await db
       .insert(memberships)
       .values({ schoolId: own.id, userId: user!.id, role });
+    if (role === "student") {
+      return (
+        await loginStudentByCard(app, db, {
+          schoolId: own.id,
+          schoolCode: own.code,
+          userId: user!.id,
+          ensureStudentRow: true,
+        })
+      ).accessToken;
+    }
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",

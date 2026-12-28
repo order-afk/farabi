@@ -1,23 +1,23 @@
 import { expect, test } from "./fixtures";
+import {
+  DEFAULT_E2E_PASSWORD,
+  loginAsStaff,
+  loginAsTeacher,
+} from "./auth-helpers";
 
 const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
-const SYNTHETIC_DEV_PASSWORD =
-  process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
 test.describe("FARABİ End-of-Term Clearance & Student Password Reset E2E", () => {
-  test("librarian views & exports clearance report, resets a temporary student password, student logs in & changes password", async ({
+  test("librarian views & exports clearance report, resets a student password, and password login stays refused for student role", async ({
     page,
   }) => {
     const suffix = Date.now().toString(36).slice(-5);
     const tempSchoolNumber = `E2E-PWD-${suffix}`;
     const tempStudentName = `Sentetik Test ${suffix}`;
-    const chosenPassword = `FarabiNew${suffix}26!`;
 
     // 1. Login as librarian
     await page.goto("/");
-    await page.getByTestId("login-username").fill(SYNTHETIC_LIBRARIAN_USERNAME);
-    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
-    await page.getByTestId("login-submit").click();
+    await loginAsStaff(page, SYNTHETIC_LIBRARIAN_USERNAME, DEFAULT_E2E_PASSWORD);
     await expect(page.getByTestId("nav-librarian-mode")).toBeVisible();
 
     // 2. Reports -> End-of-Term Clearance Report tab + .xlsx export
@@ -27,7 +27,6 @@ test.describe("FARABİ End-of-Term Clearance & Student Password Reset E2E", () =
     await expect(page.getByTestId("clearance-summary-grid")).toBeVisible();
     await expect(page.getByTestId("clearance-only-pending-toggle")).toBeChecked();
 
-    // Toggle off pending-only to verify cleared students also render when requested
     await page.getByTestId("clearance-only-pending-toggle").uncheck();
     await expect(page.getByTestId("clearance-report-table")).toBeVisible();
     await page.getByTestId("clearance-only-pending-toggle").check();
@@ -82,46 +81,15 @@ test.describe("FARABİ End-of-Term Clearance & Student Password Reset E2E", () =
 
     // Logout librarian
     await page.getByTestId("logout-button").click();
-    await expect(page.getByTestId("login-username")).toBeVisible();
+    await expect(page.getByTestId("login-tab-staff")).toBeVisible();
 
-    // 4. Login as temporary student with the one-time password
-    await page.getByTestId("login-username").fill(tempUsername!);
-    await page.getByTestId("login-password").fill(tempPassword!);
-    await page.getByTestId("login-submit").click();
-
-    // 5. Nothing but the password form opens, also after a reload
-    await expect(page.getByTestId("temporary-password-page")).toBeVisible();
-    await page.reload();
-    await expect(page.getByTestId("temporary-password-page")).toBeVisible();
-    await expect(page.getByTestId("nav-student-mode")).toHaveCount(0);
-
-    // The temporary password itself is not accepted as the new one
-    await page.getByTestId("change-password-current").fill(tempPassword!);
-    await page.getByTestId("change-password-new").fill(tempPassword!);
-    await page.getByTestId("change-password-confirm").fill(tempPassword!);
-    await page.getByTestId("change-password-submit").click();
-    await expect(page.getByTestId("change-password-error")).toContainText(
-      "farklı olmalıdır",
-    );
-
-    await page.getByTestId("change-password-new").fill(chosenPassword);
-    await page.getByTestId("change-password-confirm").fill(chosenPassword);
-    await page.getByTestId("change-password-submit").click();
-    await expect(page.getByTestId("nav-student-mode")).toBeVisible();
-    await expect(page.getByTestId("student-reading-home")).toBeVisible();
-
-    // 6. Logout: the temporary password is dead, the newly chosen one works
-    await page.getByTestId("logout-button").click();
-    await expect(page.getByTestId("login-username")).toBeVisible();
-
-    await page.getByTestId("login-username").fill(tempUsername!);
-    await page.getByTestId("login-password").fill(tempPassword!);
-    await page.getByTestId("login-submit").click();
+    // 4. Student accounts no longer use password login on either Görevli or Öğretmen tabs
+    await loginAsStaff(page, tempUsername!, tempPassword!);
     await expect(page.getByTestId("login-error")).toBeVisible();
+    await expect(page.getByTestId("login-error")).toContainText("hatalı");
 
-    await page.getByTestId("login-username").fill(tempUsername!);
-    await page.getByTestId("login-password").fill(chosenPassword);
-    await page.getByTestId("login-submit").click();
-    await expect(page.getByTestId("nav-student-mode")).toBeVisible();
+    await loginAsTeacher(page, tempUsername!, tempPassword!);
+    await expect(page.getByTestId("login-error")).toBeVisible();
+    await expect(page.getByTestId("login-error")).toContainText("hatalı");
   });
 });

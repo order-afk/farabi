@@ -2,7 +2,6 @@ import { expect, test, type Page } from "./fixtures";
 
 const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
 const SYNTHETIC_ADMIN_USERNAME = "synthetic.school.admin";
-const SYNTHETIC_STUDENT_USERNAME = "synthetic.student";
 const SYNTHETIC_DEV_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -370,102 +369,82 @@ test.describe("FARABİ v2.1 Theme Engine, Closed-to-Open Book, Logo & Shell Layo
     }
   });
 
-  test("student desktop 1366x768 renders daily literary quote, discovery, loans, and white barcode quiet zone across Paper & AMOLED", async ({
+  test("student desktop 1366x768 renders 3 read-only views cleanly across Paper & AMOLED", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await login(page, SYNTHETIC_STUDENT_USERNAME);
+    await page.goto("/");
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
+    await page.getByTestId("login-submit").click();
 
     await expect(page.getByTestId("nav-student-mode")).toBeVisible();
-    await expect(page.getByTestId("student-reading-home")).toBeVisible();
-    await expect(page.getByTestId("daily-literary-quote")).toBeVisible();
+    await expect(page.getByTestId("student-read-books-page")).toBeVisible();
     await assertNoHorizontalOverflow(
       page,
-      "Student Reading Home (Paper 1366x768)",
+      "Student Read Books (Paper 1366x768)",
     );
-
-    await page.getByTestId("nav-my-library").click();
-    await expect(page.getByTestId("student-library-page")).toBeVisible();
-    await assertNoHorizontalOverflow(page, "Student Library (Paper 1366x768)");
-
-    await page.getByTestId("nav-browse").click();
-    await expect(page.getByTestId("student-summary-strip")).toBeVisible();
-    await expect(page.getByTestId("catalog-type-pills")).toBeVisible();
-    await expect(page.getByTestId("catalog-table")).toBeVisible();
-    await expect(page.getByTestId("book-cover").first()).toBeVisible();
-    await assertNoHorizontalOverflow(page, "Student Catalog (Paper 1366x768)");
-
-    await page.getByTestId("material-detail-button").first().click();
-    await expect(page.getByTestId("material-detail-title")).toBeVisible();
-    await expect(page.getByTestId("book-cover").first()).toHaveAttribute(
-      "data-cover-size",
-      "lg",
-    );
-    await assertNoHorizontalOverflow(page, "Student Material Detail (Paper 1366x768)");
-    await page.getByTestId("back-to-catalog").click();
-    await expect(page.getByTestId("catalog-table")).toBeVisible();
 
     await page.getByTestId("nav-my-loans").click();
-    await expect(
-      page.getByRole("heading", { name: "Ödünçlerim ve Rezervasyonlarım" }),
-    ).toBeVisible();
+    await expect(page.getByTestId("student-loans-page")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Student Loans (Paper 1366x768)");
 
-    await page.getByTestId("nav-my-card").click();
-    const quietZone = page.getByTestId("digital-card-quiet-zone");
-    await expect(quietZone).toBeVisible();
-    expect(
-      await quietZone.evaluate((el) => getComputedStyle(el).backgroundColor),
-    ).toBe("rgb(255, 255, 255)");
-    await assertNoHorizontalOverflow(page, "Student Card (Paper 1366x768)");
+    await page.getByTestId("nav-popular-books").click();
+    await expect(page.getByTestId("student-popular-books-page")).toBeVisible();
+    await assertNoHorizontalOverflow(
+      page,
+      "Student Popular Books (Paper 1366x768)",
+    );
 
-    // Switch to AMOLED Mode and verify .barcode-light-lock stays pure #FFFFFF
     await selectAppearance(page, { surface: "amoled", accent: "green" });
-    expect(
-      await quietZone.evaluate((el) => getComputedStyle(el).backgroundColor),
-    ).toBe("rgb(255, 255, 255)");
-    await assertNoHorizontalOverflow(page, "Student Card (AMOLED 1366x768)");
+    await assertNoHorizontalOverflow(
+      page,
+      "Student Popular Books (AMOLED 1366x768)",
+    );
 
     await page.getByTestId("nav-my-loans").click();
     await assertNoHorizontalOverflow(page, "Student Loans (AMOLED 1366x768)");
 
-    await page.getByTestId("nav-browse").click();
-    await assertNoHorizontalOverflow(page, "Student Catalog (AMOLED 1366x768)");
+    await page.getByTestId("nav-read-books").click();
+    await assertNoHorizontalOverflow(
+      page,
+      "Student Read Books (AMOLED 1366x768)",
+    );
   });
 
-  test("student mobile 375x812 uses single-row header with Hesap menu and preserves white barcode quiet zone in AMOLED mode", async ({
+  test("student mobile 375x812 uses single-row header with Hesap menu and 3-item bottom nav in AMOLED mode", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await login(page, SYNTHETIC_STUDENT_USERNAME);
+    await page.goto("/");
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
+    await page.getByTestId("login-submit").click();
 
     await expect(page.getByTestId("student-bottom-nav")).toBeVisible();
     await expect(page.getByTestId("account-menu-button")).toBeVisible();
     await expect(page.getByTestId("barcode-input")).toHaveCount(0);
+    await expect(page.getByTestId("change-password-button")).toHaveCount(0);
 
-    // Navigate to Digital Card in Paper mode
-    await page.getByTestId("bottom-nav-my-card").click();
-    const quietZone = page.getByTestId("digital-card-quiet-zone");
-    await expect(quietZone).toBeVisible();
-    expect(
-      await quietZone.evaluate((el) => getComputedStyle(el).backgroundColor),
-    ).toBe("rgb(255, 255, 255)");
+    await page.getByTestId("bottom-nav-popular-books").click();
+    await expect(page.getByTestId("student-popular-books-page")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Student Mobile Paper 375x812");
 
-    // Open Hesap menu popover and switch to AMOLED Mode
     await page.getByTestId("account-menu-button").click();
     await expect(page.getByTestId("account-menu-popover")).toBeVisible();
     await page.getByTestId("theme-toggle").click();
     await expect(page.getByTestId("appearance-popover")).toBeVisible();
     await page.getByTestId("surface-amoled").click();
 
-    // Dismiss popovers via Escape and verify AMOLED mode quiet zone + zero overflow
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("account-menu-popover")).toHaveCount(0);
-    expect(
-      await quietZone.evaluate((el) => getComputedStyle(el).backgroundColor),
-    ).toBe("rgb(255, 255, 255)");
     await assertNoHorizontalOverflow(page, "Student Mobile AMOLED 375x812");
   });
 });

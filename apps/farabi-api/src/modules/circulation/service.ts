@@ -57,6 +57,7 @@ import {
 import { transactionWithDeadlockRetry } from "../../db/transaction";
 import { AppError } from "../../errors";
 import {
+  coverFields,
   escapeIlikePattern,
   loanWasReturned,
   searchMatches,
@@ -2093,6 +2094,7 @@ export async function listLoans(
       materialTitle: catalogRecords.title,
       materialAuthor: catalogRecords.author,
       materialIsbn: catalogRecords.isbn,
+      coverVersion: schoolMaterials.coverVersion,
       studentId: loans.studentId,
       studentFirstName: students.firstName,
       studentLastName: students.lastName,
@@ -2159,6 +2161,7 @@ export async function listLoans(
       materialTitle: row.materialTitle,
       materialAuthor: row.materialAuthor,
       materialIsbn: row.materialIsbn,
+      ...coverFields(row.coverVersion),
       studentId: row.studentId,
       studentFullName,
       studentSchoolNumber: row.studentSchoolNumber,

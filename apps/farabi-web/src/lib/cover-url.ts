@@ -1,6 +1,6 @@
 import type { MaterialCoverResponse } from "@farabi/shared";
 
-type CoverInfo = Pick<MaterialCoverResponse, "hasCover" | "coverVersion">;
+type CoverInfo = Partial<Pick<MaterialCoverResponse, "hasCover" | "coverVersion">>;
 
 /** Where a title's cover image is, or null if it has none. The version makes a replaced cover a new URL. */
 export function coverUrl(path: string, cover: CoverInfo): string | null {

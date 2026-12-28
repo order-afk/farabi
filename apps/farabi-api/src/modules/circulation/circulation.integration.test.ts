@@ -22,6 +22,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -398,8 +399,18 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
 
     tokenLibrarianA = await loginAs(usernames.librarianA);
     tokenAssistantA = await loginAs(usernames.assistantA);
-    tokenStudent1A = await loginAs(usernames.student1A);
-    tokenStudent2A = await loginAs(usernames.student2A);
+    const stu1Login = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      studentId: student1AId,
+    });
+    expect(stu1Login.res.statusCode).toBe(200);
+    tokenStudent1A = stu1Login.accessToken;
+    const stu2Login = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      studentId: student2AId,
+    });
+    expect(stu2Login.res.statusCode).toBe(200);
+    tokenStudent2A = stu2Login.accessToken;
     tokenLibrarianB = await loginAs(usernames.librarianB);
   });
 
@@ -806,9 +817,10 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     const refReserve = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
       payload: {
         schoolMaterialId: refMat.schoolMaterialId,
+        studentId: student1AId,
       },
     });
     expect(refReserve.statusCode).toBe(422);
@@ -830,9 +842,10 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     const shelfAvailRes = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
       payload: {
         schoolMaterialId: popularBook.schoolMaterialId,
+        studentId: student1AId,
       },
     });
     expect(shelfAvailRes.statusCode).toBe(409);
@@ -852,24 +865,30 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     });
     expect(loanToStu3.statusCode).toBe(201);
 
-    // Student 1 and Student 2 reserve in FIFO order
+    // Librarian places reservations for Student 1 and Student 2 in FIFO order
     const res1Create = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
-      payload: { schoolMaterialId: popularBook.schoolMaterialId },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
+      payload: {
+        schoolMaterialId: popularBook.schoolMaterialId,
+        studentId: student1AId,
+      },
     });
     expect(res1Create.statusCode).toBe(201);
     const res1Id = (
       res1Create.json() as { reservation: { id: string; status: string } }
     ).reservation.id;
 
-    // Duplicate reservation by Student 1 -> 409 DUPLICATE_RESERVATION
+    // Duplicate reservation for Student 1 -> 409 DUPLICATE_RESERVATION
     const dupRes = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
-      payload: { schoolMaterialId: popularBook.schoolMaterialId },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
+      payload: {
+        schoolMaterialId: popularBook.schoolMaterialId,
+        studentId: student1AId,
+      },
     });
     expect(dupRes.statusCode).toBe(409);
     expect((dupRes.json() as { error: { code: string } }).error.code).toBe(
@@ -879,8 +898,11 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     const res2Create = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent2A}` },
-      payload: { schoolMaterialId: popularBook.schoolMaterialId },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
+      payload: {
+        schoolMaterialId: popularBook.schoolMaterialId,
+        studentId: student2AId,
+      },
     });
     expect(res2Create.statusCode).toBe(201);
     const res2Id = (
@@ -927,11 +949,11 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
       (wrongStudentCheckout.json() as { error: { code: string } }).error.code,
     ).toBe("COPY_RESERVED_FOR_ANOTHER");
 
-    // Student 1 cancels their 'ready' reservation -> automatically promotes Student 2 to 'ready'
+    // Librarian cancels Student 1's 'ready' reservation -> automatically promotes Student 2 to 'ready'
     const cancelRes1 = await app.inject({
       method: "DELETE",
       url: `/api/v1/reservations/${res1Id}`,
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
     });
     expect(cancelRes1.statusCode).toBe(200);
     const cancelBody = cancelRes1.json() as {
@@ -971,12 +993,15 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
       .where(eq(reservations.id, res2Id));
     expect(fulfilledRow?.status).toBe("fulfilled");
 
-    // Test lazy hold expiration: Student 1 reserves while Student 2 has the book, Student 2 returns -> Student 1 'ready'
+    // Test lazy hold expiration: Librarian reserves for Student 1 while Student 2 has the book, Student 2 returns -> Student 1 'ready'
     const resForExpiry = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
-      payload: { schoolMaterialId: popularBook.schoolMaterialId },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
+      payload: {
+        schoolMaterialId: popularBook.schoolMaterialId,
+        studentId: student1AId,
+      },
     });
     expect(resForExpiry.statusCode).toBe(201);
     const expiringResId = (
@@ -1047,12 +1072,15 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
       checkoutRes.json() as { loan: { id: string; dueAt: string } }
     ).loan;
 
-    // Student 2 places a waiting reservation
+    // Librarian places a waiting reservation for Student 2
     const waitRes = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
-      headers: { authorization: `Bearer ${tokenStudent2A}` },
-      payload: { schoolMaterialId: book.schoolMaterialId },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
+      payload: {
+        schoolMaterialId: book.schoolMaterialId,
+        studentId: student2AId,
+      },
     });
     expect(waitRes.statusCode).toBe(201);
     const waitResId = (waitRes.json() as { reservation: { id: string } })
@@ -1062,7 +1090,7 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     const blockedRenew = await app.inject({
       method: "POST",
       url: `/api/v1/circulation/loans/${initialLoan.id}/renew`,
-      headers: { authorization: `Bearer ${tokenStudent1A}` },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
       payload: {},
     });
     expect(blockedRenew.statusCode).toBe(409);
@@ -1070,19 +1098,28 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
       (blockedRenew.json() as { error: { code: string } }).error.code,
     ).toBe("RENEWAL_BLOCKED_BY_RESERVATION");
 
-    // Student 2 cancels reservation -> queue becomes empty
+    // Librarian cancels reservation -> queue becomes empty
     const cancelWait = await app.inject({
       method: "DELETE",
       url: `/api/v1/reservations/${waitResId}`,
-      headers: { authorization: `Bearer ${tokenStudent2A}` },
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
     });
     expect(cancelWait.statusCode).toBe(200);
 
-    // Student 1 renews own active loan -> 200
-    const okRenew = await app.inject({
+    // Student cannot self-renew (strictly read-only student portal)
+    const studentRenewBlocked = await app.inject({
       method: "POST",
       url: `/api/v1/circulation/loans/${initialLoan.id}/renew`,
       headers: { authorization: `Bearer ${tokenStudent1A}` },
+      payload: { notes: "Bitirmek için ek süre" },
+    });
+    expect(studentRenewBlocked.statusCode).toBe(403);
+
+    // Librarian renews active loan -> 200
+    const okRenew = await app.inject({
+      method: "POST",
+      url: `/api/v1/circulation/loans/${initialLoan.id}/renew`,
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
       payload: { notes: "Bitirmek için ek süre" },
     });
     expect(okRenew.statusCode).toBe(200);
@@ -1180,7 +1217,7 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     });
     expect(crossTenantCheckout.statusCode).toBe(404);
 
-    // School A librarian checks out Copy A to Student 1, and Student 2 places a reservation
+    // School A librarian checks out Copy A to Student 1, and places a reservation for Student 2
     const validCheckout = await app.inject({
       method: "POST",
       url: "/api/v1/circulation/checkout",
@@ -1201,11 +1238,23 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
     });
     expect(studentReturnAttempt.statusCode).toBe(403);
 
-    const resCreate = await app.inject({
+    // Student role gets 403 on self-reservation creation
+    const studentReserveAttempt = await app.inject({
       method: "POST",
       url: "/api/v1/reservations",
       headers: { authorization: `Bearer ${tokenStudent2A}` },
       payload: { schoolMaterialId: schoolABook.schoolMaterialId },
+    });
+    expect(studentReserveAttempt.statusCode).toBe(403);
+
+    const resCreate = await app.inject({
+      method: "POST",
+      url: "/api/v1/reservations",
+      headers: { authorization: `Bearer ${tokenLibrarianA}` },
+      payload: {
+        schoolMaterialId: schoolABook.schoolMaterialId,
+        studentId: student2AId,
+      },
     });
     expect(resCreate.statusCode).toBe(201);
     const reservationAId = (

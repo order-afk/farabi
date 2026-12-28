@@ -33,6 +33,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 import { getSchoolPolicy } from "../ops/service";
 import { resolveSchoolPolicy } from "./service";
 
@@ -118,6 +119,15 @@ describe("Loans to teachers (PostgreSQL 16)", () => {
     options: Parameters<typeof createAccount>[1] = {},
   ) {
     const { id, username } = await createAccount(role, options);
+    if (role === "student") {
+      const login = await loginStudentByCard(app, db, {
+        schoolId: options.inSchoolId ?? schoolId,
+        userId: id,
+        ensureStudentRow: true,
+      });
+      expect(login.res.statusCode).toBe(200);
+      return { id, token: login.accessToken };
+    }
     const login = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",

@@ -69,7 +69,7 @@ describe("Personal books: mandatory ISBN and lookup (PostgreSQL 16)", () => {
     return school!.id;
   }
 
-  async function newUser(schoolId: string, role: "student" | "librarian" = "student") {
+  async function newUser(schoolId: string, role: "teacher" | "librarian" = "teacher") {
     const username = `isbn.${role}.${userIds.length}.${suffix}`;
     const [user] = await db
       .insert(users)

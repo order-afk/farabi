@@ -9,6 +9,7 @@ import type { ApiConfig } from "../config";
 import {
   memberships,
   schools,
+  students,
   users,
   type FarabiDatabase,
 } from "../db/index";
@@ -129,7 +130,47 @@ export function createAuthGuards(deps: {
     }
 
     const route = `${req.method} ${req.routeOptions.url}`;
-    if (row.mustChangePassword && !TEMPORARY_PASSWORD_ROUTES.has(route)) {
+    const isStudent = row.role === "student";
+
+    if (isStudent) {
+      if (!claims.cardCodeIssuedAt) {
+        throw new AppError(
+          401,
+          "UNAUTHORIZED",
+          "Oturum anahtarı geçersiz veya süresi dolmuş.",
+        );
+      }
+
+      const [studentRow] = await deps.db
+        .select({
+          id: students.id,
+          isActive: students.isActive,
+          cardCodeHash: students.cardCodeHash,
+          cardCodeIssuedAt: students.cardCodeIssuedAt,
+        })
+        .from(students)
+        .where(
+          and(
+            eq(students.schoolId, row.schoolId),
+            eq(students.userId, row.userId),
+          ),
+        )
+        .limit(1);
+
+      if (
+        !studentRow ||
+        !studentRow.isActive ||
+        !studentRow.cardCodeHash ||
+        !studentRow.cardCodeIssuedAt ||
+        studentRow.cardCodeIssuedAt.toISOString() !== claims.cardCodeIssuedAt
+      ) {
+        throw new AppError(
+          401,
+          "UNAUTHORIZED",
+          "Oturum anahtarı geçersiz veya süresi dolmuş.",
+        );
+      }
+    } else if (row.mustChangePassword && !TEMPORARY_PASSWORD_ROUTES.has(route)) {
       throw new AppError(
         403,
         PASSWORD_CHANGE_REQUIRED,
@@ -163,7 +204,7 @@ export function createAuthGuards(deps: {
       schoolLogoDataUrl: row.schoolLogoDataUrl ?? null,
       role: row.role,
       permissions: { ...frozenPermissions },
-      mustChangePassword: row.mustChangePassword,
+      mustChangePassword: isStudent ? false : row.mustChangePassword,
     });
   };
 

@@ -26,6 +26,10 @@ import {
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
 import { REFRESH_COOKIE_NAME } from "../auth/routes";
+import {
+  loginStudentByCard,
+  TEST_STUDENT_CARD_CODE,
+} from "../auth/student-login.test-util";
 
 const PASSWORD = "FarabiDeactivate2026!";
 
@@ -33,6 +37,7 @@ interface TestStudent {
   id: string;
   userId: string;
   username: string;
+  schoolNumber: string;
 }
 
 describe("Student deactivation (PostgreSQL 16)", () => {
@@ -46,6 +51,8 @@ describe("Student deactivation (PostgreSQL 16)", () => {
   let librarian: { userId: string; token: string };
 
   const suffix = randomBytes(4).toString("hex");
+  const schoolCodeA = `DEACT-A-${suffix}`;
+  const schoolCodeB = `DEACT-B-${suffix}`;
   const userIds: string[] = [];
   const catalogIds: string[] = [];
   let sequence = 0;
@@ -60,6 +67,18 @@ describe("Student deactivation (PostgreSQL 16)", () => {
       method: "POST",
       url: "/api/v1/auth/login",
       payload: { username, password: PASSWORD, schoolCode },
+    });
+  }
+
+  async function loginCardDirect(schoolNumber: string, schoolCode = schoolCodeA) {
+    return app.inject({
+      method: "POST",
+      url: "/api/v1/auth/student-card-login",
+      payload: {
+        schoolCode,
+        schoolNumber,
+        cardCode: TEST_STUDENT_CARD_CODE,
+      },
     });
   }
 
@@ -83,12 +102,13 @@ describe("Student deactivation (PostgreSQL 16)", () => {
     options: { role?: UserRole; isActive?: boolean } = {},
   ): Promise<TestStudent> {
     const { userId, username } = await createUser(options.role ?? "student");
+    const schoolNumber = `D-${nextLabel()}`;
     const [student] = await db
       .insert(students)
       .values({
         schoolId,
         userId,
-        schoolNumber: `D-${nextLabel()}`,
+        schoolNumber,
         firstName: "Sentetik",
         lastName: "Öğrenci",
         grade: "9",
@@ -96,7 +116,7 @@ describe("Student deactivation (PostgreSQL 16)", () => {
         isActive: options.isActive ?? true,
       })
       .returning({ id: students.id });
-    return { id: student!.id, userId, username };
+    return { id: student!.id, userId, username, schoolNumber };
   }
 
   async function createCopy(): Promise<{ copyId: string; materialId: string }> {
@@ -280,12 +300,14 @@ describe("Student deactivation (PostgreSQL 16)", () => {
       {},
     );
     expect(issued.statusCode).toBe(201);
-    const session = await login(student.username);
-    expect(session.statusCode).toBe(200);
-    const accessToken = session.json<{ accessToken: string }>().accessToken;
-    const refreshToken = session.cookies.find(
-      (c) => c.name === REFRESH_COOKIE_NAME,
-    )!.value;
+    const session = await loginStudentByCard(app, db, {
+      schoolId,
+      studentId: student.id,
+      schoolCode: schoolCodeA,
+    });
+    expect(session.res.statusCode).toBe(200);
+    const accessToken = session.accessToken;
+    const refreshToken = session.refreshCookie;
 
     const res = await setActive(student, false);
     expect(res.statusCode).toBe(200);
@@ -306,9 +328,14 @@ describe("Student deactivation (PostgreSQL 16)", () => {
     });
     expect(refresh.statusCode).toBe(401);
 
-    const newLogin = await login(student.username);
-    expect(newLogin.statusCode).toBe(401);
-    expect(newLogin.json()).toMatchObject({
+    const newCardLogin = await loginCardDirect(student.schoolNumber);
+    expect(newCardLogin.statusCode).toBe(401);
+    expect(newCardLogin.json()).toMatchObject({
+      error: { code: "INVALID_CREDENTIALS" },
+    });
+    const newPasswordLogin = await login(student.username);
+    expect(newPasswordLogin.statusCode).toBe(401);
+    expect(newPasswordLogin.json()).toMatchObject({
       error: { code: "INVALID_CREDENTIALS" },
     });
 
@@ -436,35 +463,54 @@ describe("Student deactivation (PostgreSQL 16)", () => {
 
   it("finishes a deactivation that was done before logins were closed automatically", async () => {
     const student = await createStudent({ isActive: false });
-    expect((await login(student.username)).statusCode).toBe(200);
-    expect((await setActive(student, false)).statusCode).toBe(200);
     expect((await login(student.username)).statusCode).toBe(401);
+    expect((await loginCardDirect(student.schoolNumber)).statusCode).toBe(401);
+    expect((await setActive(student, false)).statusCode).toBe(200);
+    expect((await loginCardDirect(student.schoolNumber)).statusCode).toBe(401);
   });
 
   it("lets a reactivated student sign in again without reviving old sessions", async () => {
     const student = await createStudent();
-    await login(student.username);
+    const first = await loginStudentByCard(app, db, {
+      schoolId,
+      studentId: student.id,
+      schoolCode: schoolCodeA,
+    });
+    expect(first.res.statusCode).toBe(200);
     await setActive(student, false);
     expect((await setActive(student, true)).statusCode).toBe(200);
 
     expect(await openSessions(student)).toBe(0);
-    expect((await login(student.username)).statusCode).toBe(200);
+    // Old card code was cleared on deactivation; issuing a new card code enables login again.
+    expect((await loginCardDirect(student.schoolNumber)).statusCode).toBe(401);
+    const afterReactivate = await loginStudentByCard(app, db, {
+      schoolId,
+      studentId: student.id,
+      schoolCode: schoolCodeA,
+    });
+    expect(afterReactivate.res.statusCode).toBe(200);
   });
 
   it("leaves the same person's account at another school untouched", async () => {
     const student = await createStudent();
+    const cardA = await loginStudentByCard(app, db, {
+      schoolId,
+      studentId: student.id,
+      schoolCode: schoolCodeA,
+    });
+    expect(cardA.res.statusCode).toBe(200);
     await db.insert(memberships).values({
       schoolId: otherSchoolId,
       userId: student.userId,
       role: "teacher",
     });
-    const otherSession = await login(student.username, `DEACT-B-${suffix}`);
+    const otherSession = await login(student.username, schoolCodeB);
     expect(otherSession.statusCode).toBe(200);
 
     expect((await setActive(student, false)).statusCode).toBe(200);
 
-    expect((await login(student.username, `DEACT-A-${suffix}`)).statusCode).toBe(401);
-    expect((await login(student.username, `DEACT-B-${suffix}`)).statusCode).toBe(200);
+    expect((await loginCardDirect(student.schoolNumber, schoolCodeA)).statusCode).toBe(401);
+    expect((await login(student.username, schoolCodeB)).statusCode).toBe(200);
     const me = await app.inject({
       method: "GET",
       url: "/api/v1/auth/me",

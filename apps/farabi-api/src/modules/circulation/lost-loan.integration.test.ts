@@ -28,6 +28,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const PASSWORD = "FarabiKayip2026!";
 
@@ -98,6 +99,19 @@ describe("Closing a loan as lost (PostgreSQL 16)", () => {
       userId: user!.id,
       role,
     });
+    if (role === "student") {
+      if (options.mustChangePassword) {
+        // Students use card codes, never temporary passwords.
+        return { id: user!.id, token: "" };
+      }
+      const s = await loginStudentByCard(app, db, {
+        schoolId: options.inSchoolId ?? schoolId,
+        userId: user!.id,
+        ensureStudentRow: true,
+      });
+      expect(s.res.statusCode).toBe(200);
+      return { id: user!.id, token: s.accessToken };
+    }
     const login = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
@@ -535,7 +549,12 @@ describe("Closing a loan as lost (PostgreSQL 16)", () => {
   it("does not count a lost book as returned or read", async () => {
     const reader = await createUser("student");
     // A class of its own, so only this student decides whether it shows up.
-    const student = await createStudent({ userId: reader.id, section: "Z" });
+    const [existingReaderStudent] = await db
+      .update(students)
+      .set({ section: "Z" })
+      .where(eq(students.userId, reader.id))
+      .returning({ id: students.id });
+    const student = existingReaderStudent!.id;
     const admin = await createUser("school_admin");
 
     async function figures() {

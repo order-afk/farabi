@@ -99,11 +99,7 @@ export async function registerCirculationRoutes(
     {
       preHandler: [
         deps.guards.requireAuth,
-        deps.guards.requireRole([
-          "school_admin",
-          "librarian",
-          "student",
-        ]),
+        deps.guards.requireRole(["school_admin", "librarian"]),
       ],
     },
     async (req, reply) => {
