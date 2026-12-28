@@ -46,7 +46,13 @@ export type MetadataResult =
   | { status: "unavailable" };
 
 export type CoverResult =
-  | { status: "found"; image: ValidatedRasterDataUrl; source: CoverSource }
+  | {
+      status: "found";
+      image: ValidatedRasterDataUrl;
+      source: CoverSource;
+      /** Another source, asked before this one, refuses for now. */
+      refusing?: true;
+    }
   /** Every source answered, and none has a cover that certainly belongs to the book. */
   | { status: "not_found" }
   /** There is an image, but it is too large or not a picture we accept. */
@@ -244,7 +250,14 @@ export function createBookMetadataClient({
         for (const cover of (await findCovers()).slice(0, COVERS_PER_SOURCE)) {
           const image = await downloadCover(cover);
           if (typeof image === "object") {
-            return { status: "found", image, source: cover.source };
+            const refusing =
+              result.status === "unavailable" && result.reason === "rate_limited";
+            return {
+              status: "found",
+              image,
+              source: cover.source,
+              ...(refusing && { refusing }),
+            };
           }
           if (image === "unusable" && result.status === "not_found") {
             result = { status: "unusable" };

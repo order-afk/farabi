@@ -133,10 +133,14 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
   }
 
   /** `worker: false` is a server on which the search has not started yet. */
-  async function startApp({ worker = true, online = true } = {}): Promise<FastifyInstance> {
+  async function startApp({
+    worker = true,
+    online = true,
+    concurrency = config.coverBackfillConcurrency,
+  } = {}): Promise<FastifyInstance> {
     await app?.close();
     app = await buildApp({
-      config,
+      config: { ...config, coverBackfillConcurrency: concurrency },
       db,
       logger: false,
       bookMetadata: createBookMetadataClient({ online, transport: upstream.transport }),
@@ -223,6 +227,37 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
           : {},
     });
   };
+  /** Holds back the answers about the titles for which `isHeld` is true, until they are released. */
+  const holdTitles = (isHeld: (title: string) => boolean = () => true) => {
+    const answer = upstream.replies.openLibrary as (url: URL) => object;
+    const waiting: Array<() => void> = [];
+    let held = true;
+    let most = 0;
+    upstream.replies.openLibrary = async (url) => {
+      if (held && isHeld(url.searchParams.get("title") ?? "")) {
+        await new Promise<void>((done) => {
+          waiting.push(done);
+          most = Math.max(most, waiting.length);
+        });
+      }
+      return answer(url);
+    };
+    return {
+      waiting: () => waiting.length,
+      waitFor: (count: number) =>
+        vi.waitFor(() => expect(waiting).toHaveLength(count), { timeout: 5000, interval: 10 }),
+      most: () => most,
+      release: (count = waiting.length) => {
+        for (const done of waiting.splice(0, count)) done();
+      },
+      releaseAll: () => {
+        held = false;
+        for (const done of waiting.splice(0)) done();
+      },
+    };
+  };
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `Kitap ${i}`);
+  const settled = () => new Promise((done) => setTimeout(done, 100));
   const knowIsbn = (isbn: string) => {
     upstream.replies.openLibrary = (url) => ({
       json: url.search.includes(isbn)
@@ -444,6 +479,18 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
       expect(upstream.requests).toEqual([]);
     });
 
+    it("are never looked for by title and author, which only a job does", async () => {
+      const title = "Numarası Silinmiş";
+      knowTitles(title);
+      const id = await addTitle(own, { title }, { coverNextAttemptAt: new Date() });
+      await startApp();
+      await settled();
+      expect(upstream.requests).toEqual([]);
+      await start();
+      await jobBecomes({ status: "completed", matched: 1 });
+      expect(await cover(id)).toMatchObject({ status: "fetched" });
+    });
+
     it("are tried again a few times when nobody answers, and then left alone", async () => {
       upstream.replies.openLibrary = "network";
       const id = await addTitle(
@@ -613,6 +660,165 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
       for (const id of ids) {
         expect(await cover(id)).toMatchObject({ status: "fetched" });
       }
+    });
+
+    it("looks for books with an ISBN first", async () => {
+      await startApp();
+      const isbns = [newIsbn(), newIsbn(), newIsbn()];
+      for (const [i, isbn] of isbns.entries()) {
+        // Ordered by id alone, they would come last.
+        const id = (first: string) => `${first}${randomUUID().slice(1)}`;
+        await addTitle(own, { title: `Numarasız ${i}` }, { id: id("0") });
+        await addTitle(own, { title: `Numaralı ${i}`, isbn }, { id: id("f") });
+      }
+      await start();
+      await jobBecomes({ status: "completed", processed: 6, skipped: 6 });
+      expect(upstream.requests.map(({ url }) => url.pathname)).toEqual([
+        ...isbns.map(() => "/api/books"),
+        ...isbns.map(() => "/search.json"),
+      ]);
+    });
+
+    it("looks for several books at once, each of them once, and never for more than allowed", async () => {
+      await startApp({ concurrency: 3 });
+      const titles = names(10);
+      knowTitles(...titles);
+      for (const title of titles) await addTitle(own, { title });
+      // These are looked for by the server itself as well.
+      const isbns = [newIsbn(), newIsbn()];
+      for (const [i, isbn] of isbns.entries()) {
+        await addTitle(own, { title: `Yeni ${i}`, isbn }, { coverNextAttemptAt: new Date() });
+      }
+      const sources = holdTitles();
+      await start();
+      // One book alone shows that the sources answer.
+      await sources.waitFor(1);
+      await settled();
+      expect(sources.waiting()).toBe(1);
+      sources.release();
+      await sources.waitFor(3);
+      await settled();
+      while ((await backfill()).job?.status === "running") {
+        sources.release(1);
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      expect(sources.most()).toBe(3);
+      expect((await backfill()).job).toMatchObject({ status: "completed", matched: 10, failed: 0 });
+      expect(askedTitles().sort()).toEqual([...titles].sort());
+      expect(upstream.requests.filter(({ url }) => url.pathname === "/api/books")).toHaveLength(2);
+    });
+
+    it("counts the books in progress when it is paused, and starts no other", async () => {
+      await startApp({ concurrency: 3 });
+      const titles = names(8);
+      knowTitles(...titles);
+      for (const title of titles) await addTitle(own, { title });
+      const sources = holdTitles();
+      await start();
+      await sources.waitFor(1);
+      sources.release();
+      await sources.waitFor(3);
+      await act("pause");
+      sources.release();
+      await jobBecomes({ status: "paused", pauseReason: "user", processed: 4, matched: 4 });
+      await settled();
+      expect(askedTitles()).toHaveLength(4);
+
+      sources.releaseAll();
+      await act("resume");
+      await jobBecomes({ status: "completed", total: 8, processed: 8, matched: 8 });
+      expect(askedTitles().sort()).toEqual(titles);
+    });
+
+    it("finishes the books in progress when the server stops, and goes on with the others", async () => {
+      await startApp({ concurrency: 3 });
+      const titles = names(8);
+      knowTitles(...titles);
+      for (const title of titles) await addTitle(own, { title });
+      const sources = holdTitles();
+      await start();
+      await sources.waitFor(1);
+      sources.release();
+      await sources.waitFor(3);
+      const closed = app!.close();
+      // By then the search knows that it is to stop.
+      await settled();
+      sources.releaseAll();
+      await closed;
+      expect(askedTitles()).toHaveLength(4);
+      const [job] = await db
+        .select()
+        .from(coverBackfillJobs)
+        .where(eq(coverBackfillJobs.schoolId, own.id));
+      expect(job).toMatchObject({ status: "running", matched: 4 });
+
+      await startApp({ concurrency: 3 });
+      await jobBecomes({ status: "completed", processed: 8, matched: 8 });
+      expect(askedTitles().sort()).toEqual(titles);
+    });
+
+    it("takes books that are refused at the same time as one refusal", async () => {
+      await startApp({ concurrency: 3 });
+      const titles = names(9);
+      knowTitles(...titles);
+      for (const title of titles) await addTitle(own, { title });
+      const sources = holdTitles();
+      const answer = upstream.replies.openLibrary as (url: URL) => Promise<object>;
+      let refuse = false;
+      upstream.replies.openLibrary = async (url) => {
+        const reply = await answer(url);
+        return refuse ? { status: 429 } : reply;
+      };
+      await start();
+      await sources.waitFor(1);
+      sources.release();
+      await sources.waitFor(3);
+      refuse = true;
+      sources.release();
+      // Then one book at a time asks whether the sources answer again.
+      await jobBecomes({ status: "running", processed: 4, failed: 3 });
+      await sources.waitFor(1);
+      await settled();
+      expect(sources.waiting()).toBe(1);
+
+      sources.releaseAll();
+      await jobBecomes({ status: "paused", pauseReason: "rate_limited", processed: 1, failed: 0 });
+      // One that answered, three at once, and two more tries.
+      expect(askedTitles()).toHaveLength(6);
+
+      refuse = false;
+      await act("resume");
+      await jobBecomes({ status: "completed", total: 9, processed: 9, matched: 9, failed: 0 });
+    });
+
+    it("comes to an end even if the server's clock was set back", async () => {
+      await startApp({ worker: false });
+      for (const title of names(3)) await addTitle(own, { title, author: null });
+      await addTitle(own, { title: "Bozuk Resim" });
+      upstream.replies.openLibrary = {
+        json: openLibrarySearchBody({ title: "Bozuk Resim", author: AUTHOR, coverId: 666 }),
+      };
+      upstream.replies.cover = () => ({ bytes: Buffer.from("<svg onload=x>") });
+      await start();
+      await db
+        .update(coverBackfillJobs)
+        .set({ createdAt: new Date(Date.now() + 24 * 60 * 60 * 1000) })
+        .where(eq(coverBackfillJobs.schoolId, own.id));
+      await startApp();
+      await jobBecomes({ status: "completed", processed: 4, skipped: 3, failed: 1 });
+    });
+
+    it("looks again for a book whose title is corrected in the meantime", async () => {
+      await startApp();
+      knowTitles("Bilinen Kitap");
+      const id = await addTitle(own, { title: "Bilnen Kitap" });
+      const sources = holdTitles((title) => title === "Bilnen Kitap");
+      await start();
+      await sources.waitFor(1);
+      await send("PATCH", `/api/v1/materials/${id}`, own.as.librarian, { title: "Bilinen Kitap" });
+      sources.releaseAll();
+      await jobBecomes({ status: "completed", processed: 1, matched: 1 });
+      expect(await cover(id)).toMatchObject({ status: "fetched" });
     });
 
     it("can be paused, continued after a restart, and cancelled", async () => {

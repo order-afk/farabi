@@ -1,5 +1,17 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import { toIsbn13, type CoverBackfillPauseReason } from "@farabi/shared";
 import {
@@ -17,16 +29,19 @@ const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 
 export interface CoverWorkerTiming {
-  /** Between two books. Open Library asks for no more than one request per second. */
+  /**
+   * Between the starts of two books, however many are looked for at once. Open Library allows one
+   * request per second, and each book takes one; its images are not limited.
+   */
   betweenBooksMs: number;
-  /** After the first, second, … book in a row for which a source did not answer. */
+  /** After the first, second, … time in a row that a source did not answer or refused. */
   backoffMs: readonly number[];
   /** When a new title is looked for again if the sources do not answer. */
   retryMs: readonly number[];
 }
 
 const DEFAULT_TIMING: CoverWorkerTiming = {
-  betweenBooksMs: 2 * SECOND,
+  betweenBooksMs: SECOND,
   backoffMs: [30 * SECOND, 2 * MINUTE],
   retryMs: [10 * MINUTE, HOUR, 6 * HOUR, 24 * HOUR, 72 * HOUR],
 };
@@ -44,7 +59,7 @@ export interface CoverWorkerOptions {
 
 export interface CoverWorker {
   start(): void;
-  /** Resolves when the book in progress is finished, or after five seconds. */
+  /** Resolves when the books in progress are finished, or after five seconds. */
   stop(): Promise<void>;
   /** There is something new to do. */
   wake(): void;
@@ -54,6 +69,14 @@ export interface CoverWorker {
 
 type Job = typeof coverBackfillJobs.$inferSelect;
 type Outcome = "matched" | "skipped" | "failed";
+
+interface CoverWorkerDeps {
+  db: FarabiDatabase;
+  bookMetadata: BookMetadataClient;
+  log: FastifyBaseLogger;
+  /** How many books to look for at once, as long as the sources answer. */
+  concurrency: number;
+}
 
 const TITLE_FIELDS = {
   id: schoolMaterials.id,
@@ -68,49 +91,67 @@ const TITLE_FIELDS = {
 };
 
 /**
- * Looks for covers online, one book at a time for the whole server: titles added with an ISBN, and
+ * Looks for covers online, a few books at a time for the whole server: titles added with an ISBN, and
  * the titles of the backfill jobs. What is left to do is in the database, so a restart loses nothing.
+ *
+ * One loop chooses the books, so no two searches ever take the same one.
  */
 export function createCoverWorker(
-  {
-    db,
-    bookMetadata,
-    log,
-  }: { db: FarabiDatabase; bookMetadata: BookMetadataClient; log: FastifyBaseLogger },
+  { db, bookMetadata, log, concurrency }: CoverWorkerDeps,
   { timing: timingOverrides, onlySchoolIds }: CoverWorkerOptions = {},
 ): CoverWorker {
   const timing = { ...DEFAULT_TIMING, ...timingOverrides };
   let running: Promise<void> | undefined;
   let stopping = false;
-  /** Work arrived since the worker last looked for some. */
-  let workArrived = false;
-  let retryRequested = false;
-  let interrupt: (() => void) | undefined;
+  /** Something happened since the loop last looked for work. */
+  let rang = false;
+  let endRest: (() => void) | undefined;
   /** New titles and jobs take turns, so that a large import does not hold up a job. */
   let jobsTurn = false;
-  /** Books in a row for which a source did not answer. */
-  let missesInARow = 0;
-  /** Per job, where such a row began. */
-  const missedFrom = new Map<string, { lastMaterialId: string | null; count: number }>();
+  /** By the id of the title. */
+  const inProgress = new Map<string, { jobId: string | undefined; done: Promise<void> }>();
 
-  function sleep(ms: number, canWake: boolean): Promise<void> {
-    if (stopping || retryRequested || (canWake && workArrived)) return Promise.resolve();
+  // Moments of performance.now(), which does not jump when the server's clock is set.
+  let nextStartAt = 0;
+  let quietUntil = 0;
+  /** The sources answered last time. Until they do, one book at a time finds out whether they do. */
+  let answering = false;
+  let missesInARow = 0;
+  /** Grows with each miss. A book that started before the last one says nothing about the time after. */
+  let round = 0;
+  /** Per job, the titles that failed since the sources last answered. */
+  const missed = new Map<string, string[]>();
+
+  /** Makes the loop look again for what there is to do. */
+  function ring(): void {
+    rang = true;
+    endRest?.();
+  }
+
+  function rest(ms: number): Promise<void> {
+    if (rang) return Promise.resolve();
     return new Promise((done) => {
       const finish = () => {
         clearTimeout(timer);
-        interrupt = undefined;
+        endRest = undefined;
         done();
       };
       const timer = setTimeout(finish, ms);
-      interrupt = () => {
-        if (stopping || canWake || retryRequested) finish();
-      };
+      endRest = finish;
     });
+  }
+
+  function restAfterError(err: unknown): void {
+    // Without the title, and the image is not in the message either.
+    log.error({ code: (err as { code?: unknown }).code }, "Cover search failed");
+    quietUntil = performance.now() + MINUTE;
   }
 
   const inScope = (column: typeof schoolMaterials.schoolId | typeof coverBackfillJobs.schoolId) =>
     onlySchoolIds ? inArray(column, onlySchoolIds) : undefined;
+  const notInProgress = () => notInArray(schoolMaterials.id, [...inProgress.keys()]);
 
+  /** Only titles with an ISBN: looking for the others by title and author is left to the jobs. */
   async function nextNewTitle() {
     const [title] = await db
       .select(TITLE_FIELDS)
@@ -122,6 +163,8 @@ export function createCoverWorker(
           isNull(schoolMaterials.deletedAt),
           isNull(schoolMaterials.coverVersion),
           inArray(schoolMaterials.coverStatus, ["pending", "failed"]),
+          isNotNull(catalogRecords.isbn),
+          notInProgress(),
           inScope(schoolMaterials.schoolId),
         ),
       )
@@ -131,17 +174,18 @@ export function createCoverWorker(
   }
   type Title = NonNullable<Awaited<ReturnType<typeof nextNewTitle>>>;
 
-  async function nextJob(): Promise<Job | undefined> {
-    const [job] = await db
-      .select()
-      .from(coverBackfillJobs)
-      .where(and(eq(coverBackfillJobs.status, "running"), inScope(coverBackfillJobs.schoolId)))
-      // The schools take turns.
-      .orderBy(asc(coverBackfillJobs.updatedAt))
-      .limit(1);
-    return job;
+  function runningJobs(): Promise<Job[]> {
+    return (
+      db
+        .select()
+        .from(coverBackfillJobs)
+        .where(and(eq(coverBackfillJobs.status, "running"), inScope(coverBackfillJobs.schoolId)))
+        // The schools take turns.
+        .orderBy(asc(coverBackfillJobs.updatedAt))
+    );
   }
 
+  /** A title counts as dealt with if it was looked for since the job was started. */
   async function nextTitleOf(job: Job): Promise<Title | undefined> {
     const [title] = await db
       .select(TITLE_FIELDS)
@@ -150,12 +194,49 @@ export function createCoverWorker(
       .where(
         and(
           eligibleForBackfill(job.schoolId),
-          job.lastMaterialId ? gt(schoolMaterials.id, job.lastMaterialId) : undefined,
+          or(
+            isNull(schoolMaterials.coverLastAttemptedAt),
+            lt(schoolMaterials.coverLastAttemptedAt, job.createdAt),
+          ),
+          notInProgress(),
         ),
       )
-      .orderBy(asc(schoolMaterials.id))
+      // Those with an ISBN first: most covers are found among them.
+      .orderBy(sql`${catalogRecords.isbn} IS NULL`, asc(schoolMaterials.id))
       .limit(1);
     return title;
+  }
+
+  interface Book {
+    title: Title;
+    job?: Job;
+  }
+
+  async function nextNewBook(): Promise<Book | undefined> {
+    const title = await nextNewTitle();
+    return title && { title };
+  }
+
+  async function nextBookOfJobs(): Promise<Book | undefined> {
+    for (const job of await runningJobs()) {
+      // Before the query: a book that ends during it may have to be looked for again.
+      const busy = [...inProgress.values()].some(({ jobId }) => jobId === job.id);
+      const title = await nextTitleOf(job);
+      if (title) return { title, job };
+      if (!busy) await finishJob(job);
+    }
+    return undefined;
+  }
+
+  async function nextBook(): Promise<Book | undefined> {
+    for (const fromJobs of [jobsTurn, !jobsTurn]) {
+      const book = await (fromJobs ? nextBookOfJobs() : nextNewBook());
+      if (book) {
+        jobsTurn = !fromJobs;
+        return book;
+      }
+    }
+    return undefined;
   }
 
   function lookFor(title: Title): Promise<CoverResult> {
@@ -171,8 +252,14 @@ export function createCoverWorker(
     return bookMetadata.findCover({ ...title, author: title.author });
   }
 
-  /** Stores what was found out, unless staff changed the title or its cover in the meantime. */
-  async function record(title: Title, result: CoverResult, job?: Job): Promise<Outcome> {
+  /**
+   * Stores what was found out, unless staff changed the title or its cover in the meantime. Returns
+   * how it was counted; a book whose title, author or ISBN changed is not, and is looked for again.
+   */
+  async function record(
+    { title, job }: Book,
+    result: CoverResult,
+  ): Promise<Outcome | undefined> {
     return db.transaction(async (tx) => {
       const [current] = await tx
         .select({ ...TITLE_FIELDS, coverStatus: schoolMaterials.coverStatus })
@@ -187,12 +274,15 @@ export function createCoverWorker(
           ),
         )
         .for("update", { of: schoolMaterials });
-      const unchanged =
-        current &&
-        current.coverStatus !== "manual" &&
-        current.isbn === title.isbn &&
-        current.title === title.title &&
-        current.author === title.author;
+      const wanted = current && current.coverStatus !== "manual" ? current : undefined;
+      if (
+        wanted &&
+        (wanted.isbn !== title.isbn ||
+          wanted.title !== title.title ||
+          wanted.author !== title.author)
+      ) {
+        return undefined;
+      }
 
       const outcome: Outcome =
         result.status === "found"
@@ -200,10 +290,10 @@ export function createCoverWorker(
           : result.status === "not_found"
             ? "skipped"
             : "failed";
-      if (unchanged) {
+      if (wanted) {
         const retryMs =
           result.status === "unavailable" && !job
-            ? timing.retryMs[current.attempts]
+            ? timing.retryMs[wanted.attempts]
             : undefined;
         await tx
           .update(schoolMaterials)
@@ -221,8 +311,9 @@ export function createCoverWorker(
                       : ("failed" as const),
                 }),
             // The column is a smallint.
-            coverAttempts: Math.min(current.attempts + 1, 1000),
-            coverLastAttemptedAt: sql`now()`,
+            coverAttempts: Math.min(wanted.attempts + 1, 1000),
+            // Not before the start of the job, even if the server's clock was set back since.
+            coverLastAttemptedAt: job ? sql`greatest(now(), ${job.createdAt})` : sql`now()`,
             coverNextAttemptAt:
               retryMs === undefined ? null : new Date(Date.now() + retryMs),
           })
@@ -234,13 +325,12 @@ export function createCoverWorker(
           );
       }
       const counted: Outcome =
-        outcome === "matched" && !unchanged ? "skipped" : outcome;
+        outcome === "matched" && !wanted ? "skipped" : outcome;
       if (job) {
         // Also if it was paused or cancelled in the meantime: this book is done.
         await tx
           .update(coverBackfillJobs)
           .set({
-            lastMaterialId: title.id,
             [counted]: sql`${coverBackfillJobs[counted]} + 1`,
             updatedAt: sql`clock_timestamp()`,
           })
@@ -288,93 +378,109 @@ export function createCoverWorker(
     });
   }
 
-  /** Pauses the job, and returns to the first of the books for which nobody answered. */
+  /** Pauses the job, and gives it back the titles for which nobody answered. */
   async function pauseJob(job: Job, reason: CoverBackfillPauseReason): Promise<void> {
-    const missed = missedFrom.get(job.id);
-    await db
-      .update(coverBackfillJobs)
-      .set({
-        status: "paused",
-        pauseReason: reason,
-        updatedAt: sql`clock_timestamp()`,
-        ...(missed
-          ? {
-              lastMaterialId: missed.lastMaterialId,
-              failed: sql`${coverBackfillJobs.failed} - ${missed.count}`,
-            }
-          : {}),
-      })
-      .where(
-        and(
-          eq(coverBackfillJobs.schoolId, job.schoolId),
-          eq(coverBackfillJobs.id, job.id),
-          eq(coverBackfillJobs.status, "running"),
-        ),
-      );
+    await db.transaction(async (tx) => {
+      const again = await tx
+        .update(schoolMaterials)
+        .set({ coverLastAttemptedAt: null })
+        .where(
+          and(
+            eq(schoolMaterials.schoolId, job.schoolId),
+            inArray(schoolMaterials.id, missed.get(job.id) ?? []),
+            eq(schoolMaterials.coverStatus, "failed"),
+          ),
+        )
+        .returning({ id: schoolMaterials.id });
+      await tx
+        .update(coverBackfillJobs)
+        .set({
+          status: "paused",
+          // Somebody may have paused it in the meantime.
+          pauseReason: sql`coalesce(${coverBackfillJobs.pauseReason}, ${reason})`,
+          failed: sql`${coverBackfillJobs.failed} - ${again.length}`,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(
+          and(
+            eq(coverBackfillJobs.schoolId, job.schoolId),
+            eq(coverBackfillJobs.id, job.id),
+            inArray(coverBackfillJobs.status, ["running", "paused"]),
+          ),
+        );
+    });
+    missed.delete(job.id);
     log.warn({ reason }, "Cover backfill paused: the sources do not answer");
   }
 
-  /** Deals with one book. Returns how long to wait before the next one, or null without work. */
-  async function step(): Promise<number | null> {
-    let job: Job | undefined;
-    let title: Title | undefined;
-    for (const takeJob of [jobsTurn, !jobsTurn]) {
-      if (takeJob) {
-        job = await nextJob();
-        title = job && (await nextTitleOf(job));
-        if (job && !title) {
-          await finishJob(job);
-          return 0;
-        }
-      } else {
-        title = await nextNewTitle();
-      }
-      if (title) break;
-    }
-    if (!title) return null;
-    jobsTurn = !job;
-
-    const result = await lookFor(title);
-    await record(title, result, job);
-
+  /** Adapts to how the sources react. Returns whether they have not answered for too long. */
+  function heed(result: CoverResult, startedIn: number): boolean {
+    // Books that are refused together are one miss, and one that got through just before is no answer.
+    if (startedIn !== round) return false;
     if (result.status !== "unavailable") {
+      answering = !(result.status === "found" && result.refusing);
       missesInARow = 0;
-      missedFrom.clear();
-      return timing.betweenBooksMs;
+      missed.clear();
+      return false;
     }
+    answering = false;
+    round += 1;
     missesInARow += 1;
-    if (job) {
-      const missed = missedFrom.get(job.id);
-      missedFrom.set(job.id, {
-        lastMaterialId: missed ? missed.lastMaterialId : job.lastMaterialId,
-        count: (missed?.count ?? 0) + 1,
-      });
-      if (missesInARow > timing.backoffMs.length) {
-        await pauseJob(job, result.reason);
-        missedFrom.delete(job.id);
-      }
+    quietUntil =
+      performance.now() +
+      (timing.backoffMs[Math.min(missesInARow, timing.backoffMs.length) - 1] ?? 0);
+    return missesInARow > timing.backoffMs.length;
+  }
+
+  async function lookForAndRecord(book: Book): Promise<void> {
+    const startedIn = round;
+    const result = await lookFor(book.title);
+    // At once, so that no other book starts while this one is being stored.
+    const giveUp = heed(result, startedIn);
+    const counted = await record(book, result);
+    if (!book.job || result.status !== "unavailable") return;
+    if (counted) {
+      missed.set(book.job.id, [...(missed.get(book.job.id) ?? []), book.title.id]);
     }
-    return timing.backoffMs[Math.min(missesInARow, timing.backoffMs.length) - 1] ?? 0;
+    if (giveUp) await pauseJob(book.job, result.reason);
+  }
+
+  /** Starts the next book if it is time for one. Returns how long to rest unless something rings. */
+  async function step(): Promise<number> {
+    if (inProgress.size >= (answering ? concurrency : 1)) return IDLE_MS;
+    const early = Math.max(nextStartAt, quietUntil) - performance.now();
+    if (early > 0) return early;
+
+    const before = round;
+    const book = await nextBook();
+    if (!book) return IDLE_MS;
+    // The server is stopping, or a source refused another book in the meantime.
+    if (stopping || round !== before) return 0;
+
+    nextStartAt = performance.now() + timing.betweenBooksMs;
+    inProgress.set(book.title.id, {
+      jobId: book.job?.id,
+      done: lookForAndRecord(book)
+        .catch(restAfterError)
+        .finally(() => {
+          inProgress.delete(book.title.id);
+          ring();
+        }),
+    });
+    return 0;
   }
 
   async function run(): Promise<void> {
     while (!stopping) {
-      let wait: number | null;
+      rang = false;
       try {
-        workArrived = false;
-        if (retryRequested) {
-          retryRequested = false;
-          missesInARow = 0;
-        }
-        wait = await step();
+        const wait = await step();
+        if (wait > 0) await rest(wait);
       } catch (err) {
-        // Without the title, and the image is not in the message either.
-        log.error({ code: (err as { code?: unknown }).code }, "Cover search failed");
-        wait = MINUTE;
+        restAfterError(err);
       }
-      if (wait === null) await sleep(IDLE_MS, true);
-      else await sleep(wait, false);
     }
+    await Promise.all([...inProgress.values()].map(({ done }) => done));
   }
 
   return {
@@ -384,18 +490,15 @@ export function createCoverWorker(
     },
     async stop() {
       stopping = true;
-      interrupt?.();
+      ring();
       // A source may take long to answer; Docker gives the server ten seconds to stop.
       await Promise.race([running, delay(STOP_MS, undefined, { ref: false })]);
     },
-    wake() {
-      workArrived = true;
-      interrupt?.();
-    },
+    wake: ring,
     retryNow() {
-      workArrived = true;
-      retryRequested = true;
-      interrupt?.();
+      missesInARow = 0;
+      quietUntil = 0;
+      ring();
     },
   };
 }

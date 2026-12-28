@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Books without a cover image show a generated one: title and author on a white band above geometric art in two colours, with the school's name in the corner. A book looks the same on every page.
+- Missing covers are found faster: the server looks for up to three books at once (`COVER_BACKFILL_CONCURRENCY`, 5 at most) and starts one per second, the most that Open Library allows, instead of one after the other with a two-second break. "Eksik Kapakları İnternetten Tamamla" begins with the books that have an ISBN. When a source refuses or does not answer, the server waits and then tries one book at a time until it does.
 - The server also looks for the covers of titles the school already has, as soon as an import or an edit saves their ISBN. So far it did so by itself only for new titles and changed ISBNs. Covers that staff uploaded or removed still never change.
 
 ### Fixed
