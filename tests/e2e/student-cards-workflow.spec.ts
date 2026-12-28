@@ -45,7 +45,6 @@ test.describe("FARABİ Student Library Card Workflow (PR 1) E2E", () => {
   }) => {
     const runId = String(Date.now()).slice(-6);
     const schoolNo = `9${runId}`;
-    const expectedBarcode = `STD${schoolNo}`;
     const fullName = `Zeynep Çağla ${runId}`;
     const grade = "11";
     const section = `K${runId.slice(-2)}`;
@@ -97,21 +96,23 @@ test.describe("FARABİ Student Library Card Workflow (PR 1) E2E", () => {
       /farabi-ogrenci-kart-kodlari-\d{4}-\d{2}-\d{2}\.pdf/i,
     );
 
-    // Verify card code badge appears on student row
+    // Verify the card's barcode appears on the student row
     await page.getByTestId("students-search").fill(schoolNo);
     await page.getByTestId("students-search").press("Enter");
     const studentRow = page
       .getByTestId("students-table")
       .locator("tbody tr", { hasText: schoolNo });
     await expect(studentRow).toBeVisible();
-    await expect(
-      studentRow.getByTestId("student-card-code-badge"),
-    ).toContainText(expectedBarcode);
+    const barcodeBadge = studentRow.getByTestId("student-card-barcode-badge");
+    await expect(barcodeBadge).toContainText(/STD\d{12}/);
+    const readBarcode = async () =>
+      /STD\d{12}/.exec((await barcodeBadge.textContent()) ?? "")![0];
+    const firstBarcode = await readBarcode();
 
     // 4. Trigger single-student "Kartı Yenile & Bas" -> verify Turkish reprint confirmation dialog
-    await studentRow.getByTestId("student-row-actions-btn").click();
-    await expect(page.getByTestId("student-row-actions-menu")).toBeVisible();
-    await page.getByTestId("reprint-card-code-btn").click();
+    const reprintButton = studentRow.getByTestId("issue-card-btn");
+    await expect(reprintButton).toHaveText("Kartı Yenile & Bas");
+    await reprintButton.click();
 
     const reprintModal = page.getByTestId("reprint-confirm-modal");
     await expect(reprintModal).toBeVisible();
@@ -133,6 +134,8 @@ test.describe("FARABİ Student Library Card Workflow (PR 1) E2E", () => {
     const pdf2 = await reprintPdfDownload;
     expect(pdf2.suggestedFilename()).toMatch(/\.pdf$/i);
     await expect(reprintModal).toHaveCount(0);
+    await expect(barcodeBadge).not.toContainText(firstBarcode);
+    const newBarcode = await readBarcode();
 
     // Run Axe WCAG AA audit on StudentsPage main content region
     const pageAxe = await new AxeBuilder({ page })
@@ -145,18 +148,27 @@ test.describe("FARABİ Student Library Card Workflow (PR 1) E2E", () => {
       ),
     ).toEqual([]);
 
-    // 5. Scan STD... student card barcode at Circulation Desk via USB HID burst
+    // 5. Scan the student card's barcode at the Circulation Desk via USB HID bursts
+    const scan = async (barcode: string) => {
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      });
+      await page.keyboard.type(barcode, { delay: 15 });
+      await page.keyboard.press("Enter");
+    };
     await page.getByTestId("nav-circulation").click();
     await expect(page.getByTestId("desk-mode-checkout")).toBeVisible();
 
-    await page.evaluate(() => {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
-    });
-    await page.keyboard.type(expectedBarcode, { delay: 15 });
-    await page.keyboard.press("Enter");
+    // The replaced card no longer works
+    await scan(firstBarcode);
+    await expect(page.getByTestId("desk-feedback")).toContainText(
+      "Bu öğrenci kartı geçerli değil",
+    );
+    await expect(page.getByTestId("desk-selected-student")).toHaveCount(0);
 
+    await scan(newBarcode);
     await expect(page.getByTestId("desk-selected-student")).toBeVisible();
     await expect(page.getByTestId("desk-selected-student")).toContainText(
       schoolNo,

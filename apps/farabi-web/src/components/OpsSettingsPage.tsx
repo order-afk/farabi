@@ -171,7 +171,6 @@ export default function OpsSettingsPage({
         maxRenewals: Number(policy.maxRenewals),
         reservationHoldHours: Number(policy.reservationHoldHours),
         blockCheckoutWhenOverdue: policy.blockCheckoutWhenOverdue,
-        socialFeedEnabled: policy.socialFeedEnabled,
         kioskEnabled: policy.kioskEnabled,
       });
       setPolicy(updated.policy);
@@ -572,26 +571,6 @@ export default function OpsSettingsPage({
                 <span>
                   Gecikmiş kitabı bulunan öğrenciye veya öğretmene yeni ödünç
                   vermeyi engelle
-                </span>
-              </label>
-
-              <label className="flex items-start gap-2 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5 shrink-0"
-                  data-testid="policy-social-feed-checkbox"
-                  disabled={!isSchoolAdmin || loading || savingPolicy}
-                  checked={policy.socialFeedEnabled}
-                  onChange={(e) =>
-                    setPolicy((prev) => ({
-                      ...prev,
-                      socialFeedEnabled: e.target.checked,
-                    }))
-                  }
-                />
-                <span>
-                  Öğrenci okuma akışı ve arkadaş takibine izin ver (isteğe
-                  bağlı, yorum ve mesajlaşma kapalı)
                 </span>
               </label>
 

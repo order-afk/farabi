@@ -523,7 +523,7 @@ export default function CirculationDeskPage({
           setFeedback({
             tone: "warning",
             message:
-              "Bu öğrenci kart barkodu okulunuzda kayıtlı bir öğrenciyle eşleşmedi.",
+              "Bu öğrenci kartı geçerli değil. İptal edilmiş veya yerine yenisi basılmış olabilir; öğrenciyi okul numarasıyla seçebilirsiniz.",
           });
         }
       } catch (err) {

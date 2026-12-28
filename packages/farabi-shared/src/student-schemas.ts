@@ -453,7 +453,10 @@ export const issuedCardResponseSchema = z.object({
 export type IssuedCardResponse = z.infer<typeof issuedCardResponseSchema>;
 
 export const revokeCardResponseSchema = z.object({
-  card: libraryCardSummaryDtoSchema,
+  /** How many `frb_card_` cards were cancelled. */
+  revokedCardsCount: z.number().int().min(0),
+  /** Whether the student had a printed card with a login code. */
+  cardCodeRevoked: z.boolean(),
 });
 
 export type RevokeCardResponse = z.infer<typeof revokeCardResponseSchema>;
@@ -494,16 +497,3 @@ export const myLibraryCardResponseSchema = z.discriminatedUnion("status", [
 ]);
 
 export type MyLibraryCardResponse = z.infer<typeof myLibraryCardResponseSchema>;
-
-export const studentPasswordResetResponseSchema = z.object({
-  studentId: z.string().uuid("Geçersiz öğrenci kimliği."),
-  schoolCode: z.string().min(1),
-  username: z.string().min(3).max(64),
-  temporaryPassword: z.string().min(8).max(128),
-  createdAccount: z.boolean(),
-});
-
-export type StudentPasswordResetResponse = z.infer<
-  typeof studentPasswordResetResponseSchema
->;
-

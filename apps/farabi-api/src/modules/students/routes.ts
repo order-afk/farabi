@@ -30,7 +30,6 @@ import {
   issueAndGenerateStudentCardsPdf,
   issueStudentCard,
   listStudents,
-  resetStudentPassword,
   revokeStudentCard,
   updateStudent,
 } from "./service";
@@ -394,34 +393,9 @@ export async function registerStudentRoutes(
     },
   );
 
-  // Staff: explicitly revoke an active library card
+  // Staff: cancel the student's card, with its barcode, login code and sessions
   app.post(
-    "/api/v1/students/:id/cards/:cardId/revoke",
-    {
-      preHandler: [
-        guards.requireAuth,
-        guards.requireRole([...STAFF_ONLY_ROLES]),
-      ],
-    },
-    async (req, reply) => {
-      const params = req.params as { id: string; cardId: string };
-      const studentId = parseUuidParam(params.id, "öğrenci");
-      const cardId = parseUuidParam(params.cardId, "kart");
-      const body = revokeCardSchema.parse(req.body ?? {});
-      const result = await revokeStudentCard(
-        db,
-        req.auth!,
-        studentId,
-        cardId,
-        body,
-      );
-      return reply.code(200).send(result);
-    },
-  );
-
-  // Staff: one-time student password reset / account activation
-  app.post(
-    "/api/v1/students/:id/reset-password",
+    "/api/v1/students/:id/cards/revoke",
     {
       preHandler: [
         guards.requireAuth,
@@ -431,11 +405,9 @@ export async function registerStudentRoutes(
     async (req, reply) => {
       const params = req.params as { id: string };
       const studentId = parseUuidParam(params.id, "öğrenci");
-      const result = await resetStudentPassword(db, req.auth!, studentId);
-      return reply
-        .code(200)
-        .header("Cache-Control", "no-store")
-        .send(result);
+      const body = revokeCardSchema.parse(req.body ?? {});
+      const result = await revokeStudentCard(db, req.auth!, studentId, body);
+      return reply.code(200).send(result);
     },
   );
 }

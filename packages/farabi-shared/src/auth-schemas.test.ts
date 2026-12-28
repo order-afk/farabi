@@ -7,7 +7,6 @@ import {
   loginRequestSchema,
   loginSchoolsResponseSchema,
   studentCardLoginRequestSchema,
-  studentPasswordResetResponseSchema,
   USER_ROLE_LABELS_TR,
 } from "./index";
 
@@ -99,17 +98,6 @@ describe("auth-schemas", () => {
       newPassword: "weak",
     });
     expect(weakPass.success).toBe(false);
-  });
-
-  it("validates studentPasswordResetResponseSchema", () => {
-    const payload = {
-      studentId: "11111111-1111-4111-8111-111111111111",
-      schoolCode: "DZC-FARABI-AL",
-      username: "dzc-farabi-al.1001",
-      temporaryPassword: "K7mP-4xQ9-Rn2!",
-      createdAccount: true,
-    };
-    expect(studentPasswordResetResponseSchema.parse(payload)).toEqual(payload);
   });
 
   it("validates loginScope on loginRequestSchema", () => {

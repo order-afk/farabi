@@ -555,7 +555,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     // Explicit revoke -> 200, immediate 403 CARD_REVOKED on barcode lookup
     const revokeRes = await app.inject({
       method: "POST",
-      url: `/api/v1/students/${student.id}/cards/${winningCard.id}/revoke`,
+      url: `/api/v1/students/${student.id}/cards/revoke`,
       headers: { authorization: `Bearer ${librarianTokenA}` },
       payload: { reason: "Kart kaybedildi" },
     });
@@ -575,7 +575,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     // Second revoke -> 409 CARD_ALREADY_REVOKED
     const revokeAgainRes = await app.inject({
       method: "POST",
-      url: `/api/v1/students/${student.id}/cards/${winningCard.id}/revoke`,
+      url: `/api/v1/students/${student.id}/cards/revoke`,
       headers: { authorization: `Bearer ${librarianTokenA}` },
     });
     expect(revokeAgainRes.statusCode).toBe(409);
@@ -783,7 +783,6 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
       headers: { authorization: `Bearer ${librarianTokenB}` },
     });
     expect(issueBRes.statusCode).toBe(201);
-    const cardB = issueBRes.json<IssuedCardResponse>();
 
     const crossPdfRes = await app.inject({
       method: "POST",
@@ -818,7 +817,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
 
     const crossRevokeRes = await app.inject({
       method: "POST",
-      url: `/api/v1/students/${studentB.id}/cards/${cardB.card.id}/revoke`,
+      url: `/api/v1/students/${studentB.id}/cards/revoke`,
       headers: { authorization: `Bearer ${librarianTokenA}` },
     });
     expect(crossRevokeRes.statusCode).toBe(404);
@@ -851,7 +850,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
       { method: "POST", url: `/api/v1/students/${targetId}/cards/issue` },
       {
         method: "POST",
-        url: `/api/v1/students/${targetId}/cards/11111111-1111-4111-8111-111111111111/revoke`,
+        url: `/api/v1/students/${targetId}/cards/revoke`,
       },
       { method: "POST", url: "/api/v1/students/cards/pdf", payload: {} },
     ];

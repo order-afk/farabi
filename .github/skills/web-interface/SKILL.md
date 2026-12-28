@@ -22,7 +22,7 @@ The pilot library client PC runs an Intel Core 2 Duo E8400 with **2.96 GB usable
   - Optimized for rapid desk circulation: **2 scans + Enter** (scan student card → scan book asset code → confirm checkout/return) without touching the mouse.
   - Clear focus indicators, audio/visual feedback on scan success or error, and instant keyboard shortcuts (`F2` / `Esc` to reset desk).
 - **Student Mode (Mobile-First):**
-  - Responsive layout tailored for phones and tablets: catalog search, active loans with due-date countdowns, reservation status, and high-contrast Digital Student Card (`QR` + `Code 128`).
+  - Responsive, read-only layout tailored for phones and tablets: books read, active loans with due dates, reservation status, and popular books.
 
 ## 3. Browser-Printable Barcode & Spine Labels
 - Support generating and printing directly from the browser (`@media print` CSS):

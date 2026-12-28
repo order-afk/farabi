@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
   barcodeLookupRequestSchema,
@@ -121,7 +121,6 @@ export async function registerBarcodeRoutes(
         !isSensitiveUnknownCode(body.code)
       ) {
         if (isStudentBarcodePayload(parsed.normalized)) {
-          const studentNumberSuffix = parsed.normalized.slice(3);
           const [studentRow] = await db
             .select({
               studentId: students.id,
@@ -136,13 +135,9 @@ export async function registerBarcodeRoutes(
             .where(
               and(
                 eq(students.schoolId, schoolId),
-                or(
-                  eq(students.cardBarcode, parsed.normalized),
-                  and(
-                    isNull(students.cardBarcode),
-                    sql`upper(${students.schoolNumber}) = ${studentNumberSuffix}`,
-                  ),
-                ),
+                eq(students.cardBarcode, parsed.normalized),
+                // Without a code the card is no longer valid.
+                isNotNull(students.cardCodeHash),
               ),
             )
             .limit(1);

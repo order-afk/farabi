@@ -18,8 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Missing covers are found faster: the server looks for up to three books at once (`COVER_BACKFILL_CONCURRENCY`, 5 at most) and starts one per second, the most that Open Library allows, instead of one after the other with a two-second break. "Eksik Kapakları İnternetten Tamamla" begins with the books that have an ISBN. When a source refuses or does not answer, the server waits and then tries one book at a time until it does.
 - The server also looks for the covers of titles the school already has, as soon as an import or an edit saves their ISBN. So far it did so by itself only for new titles and changed ISBNs. Covers that staff uploaded or removed still never change.
 
+- Every printed student card gets a new random barcode (`STD` and twelve digits) instead of one made from the school number. Cards printed before keep working until they are replaced or cancelled.
+- "Kart Bas" and "Kartı Yenile & Bas" next to a student print the new card with barcode and login code. The button there used to make an older kind of card that has no code.
+- **Breaking (API):** `POST /api/v1/students/:id/cards/revoke` cancels a student's card, whichever kind it is, and answers `{ revokedCardsCount, cardCodeRevoked }`. It replaces `POST /api/v1/students/:id/cards/:cardId/revoke`.
+
+### Removed
+
+- **Breaking (API):** "Parola Sıfırla" for students and `POST /api/v1/students/:id/reset-password`. Students sign in with their card code, so the password it gave out worked nowhere.
+- The setting for the students' reading feed in "Ayarlar & Yedek", which had no effect any more.
+
 ### Fixed
 
+- A student has at most one valid card. "Kartı İptal Et", a new card and deactivating the student end the old barcode, the old login code and the open sessions together. Before, a cancelled card could still be used to sign in and at the desk.
+- The booklet on the login screen no longer promises students a digital card, renewals and reservations.
 - Importing a list again with ISBNs no longer adds a second title for books that were imported without one. They get the ISBN, and publisher and year if those were missing. Later imports recognise them with or without the ISBN, even if publisher or year is written differently.
 
 ## [2.3.0] - 2026-12-25

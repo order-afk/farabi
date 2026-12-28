@@ -10,7 +10,7 @@ This skill governs all barcode/QR parsing and scanner hardware integrations in `
 ## 1. Three-Tier Barcode Contract
 1. **ISBN (Bibliographic):** `EAN-13` (13 digits, `978`/`979` prefix) or `ISBN-10` (10 characters). Always normalize valid `ISBN-10` inputs to `ISBN-13` with recalculated check digit.
 2. **Asset Code (Physical Copy):** `Code 128` alphanumeric `asset_number` (e.g., `FRB-2026-000142` or school-defined alphanumeric code). Matches `copies.asset_number`.
-3. **Student Card (Member Identity):** `QR` or `Code 128` encoding a revocable random token prefixed with `frb_card_` (e.g., `frb_card_9f8a7b6c...`). Never encode T.C. Kimlik No or raw personal data.
+3. **Student Card (Member Identity):** `Code 128` with a random barcode, `STD` and twelve digits (e.g., `STD482915073364`), new with every printed card (`students.card_barcode`). Cards from before v2.4.0 carry a random token prefixed with `frb_card_`. Never derive a card's barcode from the school number, and never encode T.C. Kimlik No or raw personal data.
 
 ## 2. Unified Parser (`packages/farabi-shared/src/barcode.ts`)
 - Implement a single pure, zero-dependency TypeScript parser in `packages/farabi-shared/src/barcode.ts` used by both Web and API.

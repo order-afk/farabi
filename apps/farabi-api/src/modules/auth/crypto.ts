@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import argon2 from "argon2";
 import { jwtVerify, SignJWT } from "jose";
-import { USER_ROLES, type UserRole } from "@farabi/shared";
+import {
+  STUDENT_BARCODE_PREFIX,
+  USER_ROLES,
+  type UserRole,
+} from "@farabi/shared";
 
 export const ACCESS_TOKEN_TTL = "15m";
 export const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -253,6 +257,15 @@ function scryptAsync(
  */
 export function generateStudentCardCode(): string {
   return String(crypto.randomInt(100_000, 1_000_000));
+}
+
+/**
+ * A random barcode for a printed student card: it says nothing about the student, and the next card
+ * gets another one. Digits only, because they give the widest bars and every scanner and keyboard
+ * layout reads them alike.
+ */
+export function generateStudentCardBarcode(): string {
+  return `${STUDENT_BARCODE_PREFIX}${crypto.randomInt(100_000_000_000, 1_000_000_000_000)}`;
 }
 
 /**

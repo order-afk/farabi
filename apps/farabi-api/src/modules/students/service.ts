@@ -5,7 +5,6 @@ import { PDFDocument, rgb, type PDFImage } from "pdf-lib";
 import {
   STUDENT_CARDS_PDF_MAX_CARDS,
   STUDENT_CARD_PREFIX,
-  buildStudentCardBarcodeBase,
   encodeCode128,
   formatGradeSection,
   joinFullName,
@@ -26,7 +25,6 @@ import {
   type StudentActiveLoanSummaryDto,
   type StudentCardsPdfRequest,
   type StudentDetailDto,
-  type StudentPasswordResetResponse,
   type StudentProfileResponse,
   type StudentsListQuery,
   type UpdateStudentInput,
@@ -38,19 +36,16 @@ import {
   libraryCards,
   loans,
   memberships,
-  refreshTokens,
   schoolMaterials,
   schools,
   students,
-  users,
   type FarabiDatabase,
 } from "../../db/index";
 import { transactionWithDeadlockRetry } from "../../db/transaction";
 import { AppError } from "../../errors";
 import {
+  generateStudentCardBarcode,
   generateStudentCardCode,
-  generateTemporaryPassword,
-  hashPassword,
   hashStudentCardCode,
 } from "../auth/crypto";
 import { revokeSessionsInTx, setLoginActiveInTx } from "../auth/login-access";
@@ -483,6 +478,51 @@ export async function getStudentProfile(
 const STUDENT_LOGIN_ROLES: readonly UserRole[] = ["student", "student_assistant"];
 
 /** Opens or closes the login linked to a student at this school. */
+/**
+ * A student has at most one valid card. This ends all there are: the printed card with its barcode
+ * and login code, the `frb_card_` cards, and the sessions opened with the code. The caller holds a
+ * FOR UPDATE lock on the `students` rows. Returns how many `frb_card_` cards were cancelled.
+ */
+async function endStudentCardsInTx(
+  tx: DbOrTx,
+  params: {
+    auth: AuthContext;
+    students: ReadonlyArray<{ id: string; userId: string | null }>;
+    now: Date;
+  },
+): Promise<number> {
+  const { auth, now } = params;
+  const studentIds = params.students.map((s) => s.id);
+  await tx
+    .update(students)
+    .set({
+      cardCodeHash: null,
+      cardCodeIssuedAt: null,
+      cardBarcode: null,
+      updatedAt: now,
+    })
+    .where(
+      and(eq(students.schoolId, auth.schoolId), inArray(students.id, studentIds)),
+    );
+  const revoked = await tx
+    .update(libraryCards)
+    .set({ status: "revoked", revokedAt: now, revokedBy: auth.userId })
+    .where(
+      and(
+        eq(libraryCards.schoolId, auth.schoolId),
+        inArray(libraryCards.studentId, studentIds),
+        eq(libraryCards.status, "active"),
+      ),
+    )
+    .returning({ id: libraryCards.id });
+  for (const { userId } of params.students) {
+    if (userId) {
+      await revokeSessionsInTx(tx, { schoolId: auth.schoolId, userId, now });
+    }
+  }
+  return revoked.length;
+}
+
 async function setStudentLoginActive(
   tx: DbOrTx,
   params: { schoolId: string; userId: string; isActive: boolean; now: Date },
@@ -578,8 +618,6 @@ export async function updateStudent(
         grade?: string;
         section?: string;
         isActive?: boolean;
-        cardCodeHash?: null;
-        cardCodeIssuedAt?: null;
         updatedAt: Date;
       } = { updatedAt: new Date() };
 
@@ -606,11 +644,16 @@ export async function updateStudent(
       if (input.isActive !== undefined) {
         updateValues.isActive = input.isActive;
         changedFields.push("isActive");
-        if (input.isActive === false) {
-          updateValues.cardCodeHash = null;
-          updateValues.cardCodeIssuedAt = null;
-        }
       }
+
+      const revokedCardsCount =
+        input.isActive === false
+          ? await endStudentCardsInTx(tx, {
+              auth,
+              students: [{ id: studentId, userId: existing.userId }],
+              now: updateValues.updatedAt,
+            })
+          : 0;
 
       const [updated] = await tx
         .update(students)
@@ -652,26 +695,8 @@ export async function updateStudent(
         });
       }
 
-      let revokedCardsCount = 0;
       let cancelledReservationsCount = 0;
       if (input.isActive === false) {
-        const revokedRows = await tx
-          .update(libraryCards)
-          .set({
-            status: "revoked",
-            revokedAt: updateValues.updatedAt,
-            revokedBy: auth.userId,
-          })
-          .where(
-            and(
-              eq(libraryCards.schoolId, auth.schoolId),
-              eq(libraryCards.studentId, updated.id),
-              eq(libraryCards.status, "active"),
-            ),
-          )
-          .returning({ id: libraryCards.id });
-        revokedCardsCount = revokedRows.length;
-
         cancelledReservationsCount = await cancelStudentReservationsInTx(tx, {
           schoolId: auth.schoolId,
           actorUserId: auth.userId,
@@ -735,6 +760,7 @@ export async function issueStudentCard(
     const [student] = await tx
       .select({
         id: students.id,
+        userId: students.userId,
         isActive: students.isActive,
       })
       .from(students)
@@ -762,21 +788,11 @@ export async function issueStudentCard(
 
     const now = new Date();
 
-    const revokedRows = await tx
-      .update(libraryCards)
-      .set({
-        status: "revoked",
-        revokedAt: now,
-        revokedBy: auth.userId,
-      })
-      .where(
-        and(
-          eq(libraryCards.schoolId, auth.schoolId),
-          eq(libraryCards.studentId, student.id),
-          eq(libraryCards.status, "active"),
-        ),
-      )
-      .returning({ id: libraryCards.id });
+    const rotatedCount = await endStudentCardsInTx(tx, {
+      auth,
+      students: [student],
+      now,
+    });
 
     const rawCardToken = generateStudentCardToken();
 
@@ -816,7 +832,7 @@ export async function issueStudentCard(
       metadataJson: {
         studentId: student.id,
         cardId: inserted.id,
-        rotatedCount: revokedRows.length,
+        rotatedCount,
       },
     });
 
@@ -827,16 +843,20 @@ export async function issueStudentCard(
   });
 }
 
+/** Cancels the student's card, whichever kind it is. */
 export async function revokeStudentCard(
   db: FarabiDatabase,
   auth: AuthContext,
   studentId: string,
-  cardId: string,
   input: RevokeCardInput,
 ): Promise<RevokeCardResponse> {
   return db.transaction(async (tx) => {
     const [student] = await tx
-      .select({ id: students.id })
+      .select({
+        id: students.id,
+        userId: students.userId,
+        cardCodeHash: students.cardCodeHash,
+      })
       .from(students)
       .where(
         and(eq(students.id, studentId), eq(students.schoolId, auth.schoolId)),
@@ -852,87 +872,37 @@ export async function revokeStudentCard(
       );
     }
 
-    const [card] = await tx
-      .select({
-        id: libraryCards.id,
-        studentId: libraryCards.studentId,
-        cardToken: libraryCards.cardToken,
-        status: libraryCards.status,
-        issuedAt: libraryCards.issuedAt,
-        revokedAt: libraryCards.revokedAt,
-      })
-      .from(libraryCards)
-      .where(
-        and(
-          eq(libraryCards.id, cardId),
-          eq(libraryCards.schoolId, auth.schoolId),
-          eq(libraryCards.studentId, studentId),
-        ),
-      )
-      .for("update")
-      .limit(1);
+    const cardCodeRevoked = student.cardCodeHash !== null;
+    const revokedCardsCount = await endStudentCardsInTx(tx, {
+      auth,
+      students: [student],
+      now: new Date(),
+    });
 
-    if (!card) {
-      throw new AppError(
-        404,
-        "CARD_NOT_FOUND",
-        "Belirtilen öğrenci kütüphane kartı bulunamadı.",
-      );
-    }
-
-    if (card.status === "revoked") {
+    if (!cardCodeRevoked && revokedCardsCount === 0) {
       throw new AppError(
         409,
         "CARD_ALREADY_REVOKED",
-        "Bu kütüphane kartı zaten iptal edilmiş.",
+        "Öğrencinin geçerli bir kütüphane kartı yok.",
       );
     }
 
-    const now = new Date();
-    const [updated] = await tx
-      .update(libraryCards)
-      .set({
-        status: "revoked",
-        revokedAt: now,
-        revokedBy: auth.userId,
-      })
-      .where(
-        and(eq(libraryCards.id, cardId), eq(libraryCards.schoolId, auth.schoolId)),
-      )
-      .returning({
-        id: libraryCards.id,
-        studentId: libraryCards.studentId,
-        cardToken: libraryCards.cardToken,
-        status: libraryCards.status,
-        issuedAt: libraryCards.issuedAt,
-        revokedAt: libraryCards.revokedAt,
-      });
-
-    if (!updated) {
-      throw new AppError(
-        404,
-        "CARD_NOT_FOUND",
-        "Belirtilen öğrenci kütüphane kartı bulunamadı.",
-      );
-    }
-
-    // KVKK: never write raw cardToken or free-text reason (may contain PII) into audit_logs.
+    // KVKK: never write tokens, barcodes or the free-text reason (may contain PII) into audit_logs.
     await writeAuditLog(tx, {
       schoolId: auth.schoolId,
       actorUserId: auth.userId,
       action: "LIBRARY_CARD_REVOKED",
-      entityType: "library_card",
-      entityId: updated.id,
+      entityType: "student",
+      entityId: student.id,
       metadataJson: {
         studentId: student.id,
-        cardId: updated.id,
+        revokedCardsCount,
+        cardCodeRevoked,
         hasReason: Boolean(input.reason),
       },
     });
 
-    return {
-      card: mapCardSummary(updated),
-    };
+    return { revokedCardsCount, cardCodeRevoked };
   });
 }
 
@@ -1424,187 +1394,6 @@ export function buildBaseStudentUsername(
   return combined.length >= 3 ? combined : `${combined}.ogr`;
 }
 
-export async function resetStudentPassword(
-  db: FarabiDatabase,
-  auth: AuthContext,
-  studentId: string,
-): Promise<StudentPasswordResetResponse> {
-  return db.transaction(async (tx) => {
-    const [student] = await tx
-      .select({
-        id: students.id,
-        userId: students.userId,
-        schoolNumber: students.schoolNumber,
-        firstName: students.firstName,
-        lastName: students.lastName,
-        isActive: students.isActive,
-      })
-      .from(students)
-      .where(
-        and(eq(students.id, studentId), eq(students.schoolId, auth.schoolId)),
-      )
-      .for("update")
-      .limit(1);
-
-    if (!student) {
-      throw new AppError(
-        404,
-        "STUDENT_NOT_FOUND",
-        "Öğrenci kaydı bulunamadı.",
-      );
-    }
-
-    const [school] = await tx
-      .select({
-        code: schools.code,
-      })
-      .from(schools)
-      .where(eq(schools.id, auth.schoolId))
-      .limit(1);
-
-    if (!school) {
-      throw new AppError(404, "SCHOOL_NOT_FOUND", "Okul kaydı bulunamadı.");
-    }
-
-    const temporaryPassword = generateTemporaryPassword();
-    const passwordHash = await hashPassword(temporaryPassword);
-    const now = new Date();
-
-    let username: string;
-    let createdAccount = false;
-
-    if (student.userId) {
-      // Refuse reset if the linked user holds ANY non-student role in ANY school.
-      const userMemberships = await tx
-        .select({ role: memberships.role })
-        .from(memberships)
-        .where(eq(memberships.userId, student.userId));
-
-      const hasPrivilegedRole = userMemberships.some(
-        (m) => m.role !== "student",
-      );
-      if (hasPrivilegedRole) {
-        throw new AppError(
-          403,
-          "FORBIDDEN_TARGET_ROLE",
-          "Bu işlem yalnızca öğrenci rolündeki hesaplar için uygulanabilir. Personel parolası buradan sıfırlanamaz.",
-        );
-      }
-
-      const [updatedUser] = await tx
-        .update(users)
-        .set({
-          passwordHash,
-          mustChangePassword: true,
-          updatedAt: now,
-          ...(student.isActive ? { isActive: true } : {}),
-        })
-        .where(eq(users.id, student.userId))
-        .returning({ id: users.id, username: users.username });
-
-      if (!updatedUser) {
-        throw new AppError(
-          404,
-          "STUDENT_USER_NOT_FOUND",
-          "Öğrenciye bağlı kullanıcı hesabı bulunamadı.",
-        );
-      }
-
-      username = updatedUser.username;
-
-      // Revoke ALL active refresh tokens for this user.
-      await tx
-        .update(refreshTokens)
-        .set({ revokedAt: now })
-        .where(
-          and(
-            eq(refreshTokens.userId, student.userId),
-            isNull(refreshTokens.revokedAt),
-          ),
-        );
-    } else {
-      const baseUsername = buildBaseStudentUsername(
-        school.code,
-        student.schoolNumber,
-      );
-      let candidate = baseUsername;
-      let attempt = 1;
-
-      while (attempt <= 50) {
-        const existingUser = await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.username, candidate))
-          .limit(1);
-        if (existingUser.length === 0) {
-          break;
-        }
-        attempt += 1;
-        const suffix = `.${attempt}`;
-        candidate = `${baseUsername.slice(0, 64 - suffix.length)}${suffix}`;
-      }
-
-      const [insertedUser] = await tx
-        .insert(users)
-        .values({
-          username: candidate,
-          email: null,
-          passwordHash,
-          mustChangePassword: true,
-          fullName: joinFullName(student.firstName, student.lastName),
-          isActive: student.isActive,
-        })
-        .returning({ id: users.id, username: users.username });
-
-      if (!insertedUser) {
-        throw new AppError(
-          500,
-          "STUDENT_ACCOUNT_PROVISION_FAILED",
-          "Öğrenci giriş hesabı oluşturulamadı.",
-        );
-      }
-
-      await tx.insert(memberships).values({
-        schoolId: auth.schoolId,
-        userId: insertedUser.id,
-        role: "student",
-        isActive: student.isActive,
-      });
-
-      await tx
-        .update(students)
-        .set({
-          userId: insertedUser.id,
-          updatedAt: now,
-        })
-        .where(
-          and(eq(students.id, student.id), eq(students.schoolId, auth.schoolId)),
-        );
-
-      username = insertedUser.username;
-      createdAccount = true;
-    }
-
-    // KVKK: never write temporaryPassword, username, or student PII into audit_logs.
-    await writeAuditLog(tx, {
-      schoolId: auth.schoolId,
-      actorUserId: auth.userId,
-      action: "student.password_reset",
-      entityType: "student",
-      entityId: student.id,
-      metadataJson: { createdAccount },
-    });
-
-    return {
-      studentId: student.id,
-      schoolCode: school.code,
-      username,
-      temporaryPassword,
-      createdAccount,
-    };
-  });
-}
-
 function resolveClassTarget(input: {
   grade?: string;
   section?: string;
@@ -1716,34 +1505,18 @@ export async function bulkDeactivateStudentsByClass(
       }
     }
 
-    // Soft-deactivate students and immediately clear hashed 6-digit card codes.
     await tx
       .update(students)
-      .set({
-        isActive: false,
-        cardCodeHash: null,
-        cardCodeIssuedAt: null,
-        updatedAt: now,
-      })
+      .set({ isActive: false, updatedAt: now })
       .where(
         and(eq(students.schoolId, auth.schoolId), inArray(students.id, targetIds)),
       );
 
-    const revokedCardRows = await tx
-      .update(libraryCards)
-      .set({
-        status: "revoked",
-        revokedAt: now,
-        revokedBy: auth.userId,
-      })
-      .where(
-        and(
-          eq(libraryCards.schoolId, auth.schoolId),
-          inArray(libraryCards.studentId, targetIds),
-          eq(libraryCards.status, "active"),
-        ),
-      )
-      .returning({ id: libraryCards.id });
+    const revokedCardsCount = await endStudentCardsInTx(tx, {
+      auth,
+      students: targets,
+      now,
+    });
 
     let cancelledReservationsCount = 0;
     for (const target of targets) {
@@ -1763,53 +1536,19 @@ export async function bulkDeactivateStudentsByClass(
       entityId: auth.schoolId,
       metadataJson: {
         deactivatedCount: targets.length,
-        revokedCardsCount: revokedCardRows.length,
+        revokedCardsCount,
         cancelledReservationsCount,
       },
     });
 
     return {
       deactivatedCount: targets.length,
-      revokedCardsCount: revokedCardRows.length,
+      revokedCardsCount,
       cancelledReservationsCount,
       grade,
       section,
     };
   });
-}
-
-function allocateUniqueStudentBarcode(
-  studentId: string,
-  schoolNumber: string,
-  usedBarcodes: Set<string>,
-): string {
-  const base = buildStudentCardBarcodeBase(schoolNumber);
-  if (!usedBarcodes.has(base)) {
-    usedBarcodes.add(base);
-    return base;
-  }
-
-  const idToken = studentId.replace(/-/g, "").toUpperCase();
-  const detCandidate = `${base.slice(0, 26)}${idToken.slice(0, 6)}`;
-  if (!usedBarcodes.has(detCandidate)) {
-    usedBarcodes.add(detCandidate);
-    return detCandidate;
-  }
-
-  for (let suffix = 2; suffix <= 9999; suffix += 1) {
-    const suffixStr = String(suffix);
-    const candidate = `${base.slice(0, 32 - suffixStr.length)}${suffixStr}`;
-    if (!usedBarcodes.has(candidate)) {
-      usedBarcodes.add(candidate);
-      return candidate;
-    }
-  }
-
-  throw new AppError(
-    500,
-    "CARD_BARCODE_ALLOCATION_FAILED",
-    "Benzersiz öğrenci kart barkodu üretilemedi.",
-  );
 }
 
 async function tryEmbedSchoolLogo(
@@ -1920,7 +1659,6 @@ export async function issueAndGenerateStudentCardsPdf(
         section: students.section,
         cardCodeHash: students.cardCodeHash,
         cardCodeIssuedAt: students.cardCodeIssuedAt,
-        cardBarcode: students.cardBarcode,
       })
       .from(students)
       .where(and(...conditions))
@@ -1964,28 +1702,22 @@ export async function issueAndGenerateStudentCardsPdf(
       );
     }
 
-    const needsBarcodeAllocation = targetStudents.some(
-      (s) => s.cardBarcode === null,
+    const usedBarcodes = new Set(
+      (
+        await tx
+          .select({ cardBarcode: students.cardBarcode })
+          .from(students)
+          .where(
+            and(
+              eq(students.schoolId, auth.schoolId),
+              isNotNull(students.cardBarcode),
+            ),
+          )
+      ).map((row) => row.cardBarcode),
     );
-    const usedBarcodes = new Set<string>();
-    if (needsBarcodeAllocation) {
-      const existingBarcodes = await tx
-        .select({ cardBarcode: students.cardBarcode })
-        .from(students)
-        .where(
-          and(
-            eq(students.schoolId, auth.schoolId),
-            isNotNull(students.cardBarcode),
-          ),
-        );
-      for (const row of existingBarcodes) {
-        if (row.cardBarcode) {
-          usedBarcodes.add(row.cardBarcode);
-        }
-      }
-    }
 
     const now = new Date();
+    await endStudentCardsInTx(tx, { auth, students: targetStudents, now });
     const printableCards: PrintableCardEntry[] = [];
 
     // Hash sequentially to stay well within the pilot client/server RAM budget.
@@ -1995,13 +1727,11 @@ export async function issueAndGenerateStudentCardsPdf(
       const cardCodeIssuedAt = new Date(
         Math.max(now.getTime(), (student.cardCodeIssuedAt?.getTime() ?? 0) + 1),
       );
-      const cardBarcode =
-        student.cardBarcode ??
-        allocateUniqueStudentBarcode(
-          student.id,
-          student.schoolNumber,
-          usedBarcodes,
-        );
+      let cardBarcode = generateStudentCardBarcode();
+      while (usedBarcodes.has(cardBarcode)) {
+        cardBarcode = generateStudentCardBarcode();
+      }
+      usedBarcodes.add(cardBarcode);
 
       await tx
         .update(students)
@@ -2014,14 +1744,6 @@ export async function issueAndGenerateStudentCardsPdf(
         .where(
           and(eq(students.id, student.id), eq(students.schoolId, auth.schoolId)),
         );
-
-      if (student.userId) {
-        await revokeSessionsInTx(tx, {
-          schoolId: auth.schoolId,
-          userId: student.userId,
-          now: cardCodeIssuedAt,
-        });
-      }
 
       printableCards.push({
         fullName: joinFullName(student.firstName, student.lastName),
