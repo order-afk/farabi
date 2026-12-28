@@ -238,7 +238,12 @@ export async function buildApp(
     });
 
   const coverWorker = createCoverWorker(
-    { db, bookMetadata, log: app.log },
+    {
+      db,
+      bookMetadata,
+      log: app.log,
+      concurrency: config.coverBackfillConcurrency,
+    },
     opts.coverWorker,
   );
   if (opts.coverWorker) {

@@ -316,6 +316,20 @@ describe("covers", () => {
     });
   });
 
+  it.each([
+    [{ status: 429 }, true],
+    ["network", undefined],
+    [{ json: {} }, undefined],
+  ] as const)("says that Open Library refuses even if Google has the cover (%j)", async (openLibrary, refusing) => {
+    const { client } = setUp(
+      { openLibrary, google: googleVolume, cover: () => image },
+      { googleApiKey: "sentetik-anahtar" },
+    );
+    const result = await client.fetchCover(ISBN);
+    expect(result).toMatchObject({ status: "found", source: "google_books" });
+    expect((result as { refusing?: boolean }).refusing).toBe(refusing);
+  });
+
   it("tries once more when a connection breaks", async () => {
     let broken = 0;
     const once = <T>(reply: T) => {

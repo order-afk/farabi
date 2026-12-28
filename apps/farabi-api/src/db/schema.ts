@@ -415,7 +415,7 @@ export const coverBackfillJobs = pgTable(
       .notNull()
       .default("running"),
     pauseReason: varchar("pause_reason", { length: 16 }).$type<CoverBackfillPauseReason>(),
-    /** The last title that was dealt with. */
+    /** No longer used: school_materials.cover_last_attempted_at tells what a job has dealt with. */
     lastMaterialId: uuid("last_material_id"),
     total: integer("total").notNull(),
     matched: integer("matched").notNull().default(0),

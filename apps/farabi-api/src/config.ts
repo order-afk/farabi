@@ -33,6 +33,9 @@ function parsePositiveIntegerString(label: string) {
     .transform((val) => Number(val));
 }
 
+/** For the sake of the sources, and of a school server with 3 GB of memory. */
+const MAX_COVER_BACKFILL_CONCURRENCY = 5;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"], {
     error: "NODE_ENV must be one of: development, test, production.",
@@ -85,6 +88,10 @@ const envSchema = z.object({
     .trim()
     .transform((key) => key || undefined)
     .optional(),
+  COVER_BACKFILL_CONCURRENCY: parsePositiveIntegerString("COVER_BACKFILL_CONCURRENCY")
+    .refine((n) => n >= 1, "COVER_BACKFILL_CONCURRENCY must be >= 1.")
+    .transform((n) => Math.min(n, MAX_COVER_BACKFILL_CONCURRENCY))
+    .optional(),
 }).refine((d) => d.JWT_ACCESS_SECRET !== d.JWT_REFRESH_SECRET, {
   message: "JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be distinct",
   path: ["JWT_REFRESH_SECRET"],
@@ -105,6 +112,8 @@ export interface ApiConfig {
   /** Whether the server may ask Google Books and Open Library about an ISBN. */
   readonly bookMetadataOnline: boolean;
   readonly googleBooksApiKey: string | undefined;
+  /** How many books the server looks for covers of at once. */
+  readonly coverBackfillConcurrency: number;
 }
 
 /**
@@ -133,5 +142,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     authRateLimitWindowMs: parsed.data.AUTH_RATE_LIMIT_WINDOW_MS ?? 60_000,
     bookMetadataOnline: parsed.data.BOOK_METADATA_ONLINE ?? true,
     googleBooksApiKey: parsed.data.GOOGLE_BOOKS_API_KEY,
+    coverBackfillConcurrency: parsed.data.COVER_BACKFILL_CONCURRENCY ?? 3,
   });
 }
