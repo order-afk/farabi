@@ -33,13 +33,13 @@
 ## Quick Start
 
 ### School LAN Deployment (Pardus 23 / Debian 12)
-Deploy the low-RAM Docker Compose stack (`~1.15 GB` total cap; Nginx `:8080` public on LAN, PostgreSQL 16 and Fastify API internal):
+Deploy the low-RAM Docker Compose stack (`~1.3 GB` total cap; Nginx `:8080` public on LAN, PostgreSQL 16 and Fastify API internal):
 
 ```bash
 bash scripts/ops/setup-pardus.sh
 ```
 
-See [docs/lan-deployment.md](docs/lan-deployment.md) for prerequisites, initial admin bootstrap (`create-school-admin`), recovery of a forgotten admin password (`reset-admin-password`), firewall rules, 14-day rotating `pg_dump` / `restore-db.sh` backups, and optional `--with-tls` LAN HTTPS setup.
+See [docs/lan-deployment.md](docs/lan-deployment.md) for prerequisites, initial admin bootstrap (`create-school-admin`), recovery of a forgotten admin password (`reset-admin-password`), firewall rules, automatic daily `pg_dump` backups kept for 14 days, restoring them (`restore-db.sh`), and optional `--with-tls` LAN HTTPS setup.
 
 ### Local Development
 Requirements: Node.js `>= 22`, `pnpm >= 9.15.0`, and Docker Compose (or local PostgreSQL 16).

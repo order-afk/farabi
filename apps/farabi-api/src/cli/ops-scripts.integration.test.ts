@@ -8,7 +8,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -30,6 +32,7 @@ const SHELF_ISOLATION = "0006_shelf_school_isolation.sql";
 /**
  * Stands in for the Docker CLI only. Commands for the postgres container run for real, against the
  * test server; everything else is written to the log, so the order of the steps can be checked.
+ * The farabi-backup container only answers whether it has made today's backup.
  */
 const DOCKER_SHIM = `#!/bin/sh
 echo "$*" >> "$DOCKER_LOG"
@@ -44,6 +47,7 @@ while [ "$1" = -T ] || [ "$1" = -e ]; do
   [ "$1" = -e ] && shift
   shift
 done
+[ "$1" = farabi-backup ] && exit "\${AUTOMATIC_BACKUP_EXIT:-0}"
 [ "$1" = postgres ] || exit 0
 shift
 [ "$1" = "$FAILING_COMMAND" ] && { echo "sentetik hata" >&2; exit 1; }
@@ -370,6 +374,112 @@ describe("upgrade and restore drills (PostgreSQL 16)", { timeout: 60_000 }, () =
       expect(result.status).not.toBe(0);
       expect(result.output).toContain("0 nüsha, 1 raf");
       expect(databaseContents()).toBe(before);
+    });
+  });
+
+  describe("the automatic backup", () => {
+    const today = () => run("date", ["+%F"]).stdout.trim();
+    const daily = (env?: NodeJS.ProcessEnv) =>
+      run("bash", ["scripts/ops/backup-db.sh", "--gunluk"], env);
+    /** As in the farabi-backup container: no Docker, no .env.lan, the settings in the environment. */
+    const inContainer = () => {
+      rmSync(path.join(project, ".env.lan"), { force: true });
+      rmSync(path.join(project, "bin/docker"), { force: true });
+      return daily({
+        FARABI_BACKUP_CONTAINER: "1",
+        BACKUP_DIR: backupsDir(),
+        POSTGRES_DB: database,
+        POSTGRES_USER: decodeURIComponent(serverUrl.username),
+      });
+    };
+
+    it("makes one backup a day, however often it is asked", async () => {
+      await installCurrentRelease();
+      const first = daily();
+      expect(first.status, first.output).toBe(0);
+      expect(dumps()).toHaveLength(1);
+      expect(dumps()[0]).toMatch(new RegExp(`^farabi-db-${today()}_\\d{6}\\.dump$`));
+
+      const second = daily();
+      expect(second.status).toBe(0);
+      expect(second.output.trim()).toBe("");
+      expect(dumps()).toHaveLength(1);
+      expect(await query("SELECT file_name FROM backup_runs")).toEqual([
+        { file_name: dumps()[0] },
+      ]);
+
+      // Somebody who asks for a backup always gets one. File names go by the second, so the first
+      // one is moved out of the way.
+      const earlier = `farabi-db-${today()}_000000.dump`;
+      renameSync(path.join(backupsDir(), dumps()[0]!), path.join(backupsDir(), earlier));
+      backup();
+      expect(dumps()).toHaveLength(2);
+    });
+
+    it("does not count yesterday's, an unfinished or a labelled backup as today's", async () => {
+      await installCurrentRelease();
+      const others = [
+        "farabi-db-2026-01-05_080000.dump",
+        `farabi-db-${today()}_080000.dump.partial`,
+        // Taken before an upgrade or a restore: it holds an earlier state.
+        `farabi-db-${today()}_080000-yukseltme-oncesi.dump`,
+      ];
+      for (const file of others) {
+        writeFileSync(path.join(backupsDir(), file), "sentetik");
+      }
+      const result = daily();
+      expect(result.status, result.output).toBe(0);
+      expect(dumps().filter((file) => !others.includes(file))).toHaveLength(1);
+    });
+
+    it("works in its container, and the backup can be restored", async () => {
+      await installCurrentRelease();
+      await addSchool("YEDEKTE");
+      const envFile = readFileSync(path.join(project, ".env.lan"));
+      const docker = readFileSync(path.join(project, "bin/docker"));
+
+      const result = inContainer();
+      expect(result.status, result.output).toBe(0);
+      expect(dumps()).toHaveLength(1);
+
+      writeFileSync(path.join(project, ".env.lan"), envFile);
+      writeFileSync(path.join(project, "bin/docker"), docker, { mode: 0o755 });
+      await query("DELETE FROM schools");
+      const restored = restore(path.join(backupsDir(), dumps()[0]!));
+      expect(restored.status, restored.output).toBe(0);
+      expect(await schoolCodes()).toEqual(["YEDEKTE"]);
+    });
+
+    it("has its folder before the containers start, so that it belongs to the server's user", () => {
+      installMigrations(repoMigrations);
+      const shim = readFileSync(path.join(project, "bin/docker"), "utf8");
+      writeFileSync(
+        path.join(project, "bin/docker"),
+        shim.replace(
+          'echo "$*"',
+          `[ -d "${backupsDir()}" ] || echo "KLASÖR YOK" >> "$DOCKER_LOG"\necho "$*"`,
+        ),
+      );
+      const result = setup();
+      expect(result.status, result.output).toBe(0);
+      const steps = dockerSteps();
+      expect(steps.lastIndexOf("KLASÖR YOK")).toBeLessThan(steps.indexOf("up -d postgres"));
+      expect(statSync(backupsDir()).mode & 0o777).toBe(0o700);
+    });
+
+    it("is checked at the end of the setup, which warns when there is none", () => {
+      installMigrations(repoMigrations);
+      const working = setup();
+      expect(working.status, working.output).toBe(0);
+      expect(working.stdout).toContain("Günlük yedek");
+      expect(working.output).not.toContain("UYARI");
+
+      writeFileSync(path.join(project, "bin/sleep"), "#!/bin/sh\n", { mode: 0o755 });
+      const broken = setup({ AUTOMATIC_BACKUP_EXIT: "1" });
+      expect(broken.status, broken.output).toBe(0);
+      expect(broken.stderr).toContain("UYARI: Günlük yedek");
+      expect(broken.stderr).toContain("logs farabi-backup");
+      expect(broken.stdout).not.toContain("Günlük yedek :");
     });
   });
 

@@ -107,6 +107,7 @@ FARABI_PORT="${FARABI_PORT:-8080}"
 FARABI_TLS_PORT="${FARABI_TLS_PORT:-8443}"
 POSTGRES_DB="${POSTGRES_DB:-farabi}"
 POSTGRES_USER="${POSTGRES_USER:-farabi}"
+BACKUP_DIR="${BACKUP_DIR:-${REPO_ROOT}/backups}"
 
 if [[ "${WITH_TLS}" == "true" && "${COOKIE_SECURE:-}" != "true" ]]; then
   echo "HATA: HTTPS için ${ENV_FILE} içinde COOKIE_SECURE=true olmalıdır. FARABİ başlatılmadı." >&2
@@ -137,6 +138,9 @@ wait_for() {
 # An installed version keeps running until the new images are built. The new API starts only after
 # the schema is up to date.
 echo "==> [3/5] FARABİ LAN konteynerleri derleniyor ve veritabanı başlatılıyor..."
+# Docker would create the folder for root, and the backups in it would belong to root as well.
+mkdir -p "${BACKUP_DIR}"
+chmod 700 "${BACKUP_DIR}"
 "${compose_cmd[@]}" build
 "${compose_cmd[@]}" up -d postgres
 if ! wait_for "${compose_cmd[@]}" exec -T postgres pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}"; then
@@ -163,6 +167,10 @@ for endpoint in healthz health; do
   fi
 done
 
+DAILY_BACKUP_WORKS=true
+wait_for "${compose_cmd[@]}" exec -T farabi-backup \
+  bash -c 'compgen -G "/backups/farabi-db-$(date +%F)_??????.dump"' || DAILY_BACKUP_WORKS=false
+
 DISPLAY_LAN_IP="${LAN_IP:-127.0.0.1}"
 
 echo ""
@@ -173,6 +181,15 @@ if [[ "${WITH_TLS}" == "true" ]]; then
   echo "HTTPS URL    : https://${DISPLAY_LAN_IP}:${FARABI_TLS_PORT}"
   echo "Kök CA yolu  : ${REPO_ROOT}/docker/tls/farabi-lan-ca.crt"
 fi
+if [[ "${DAILY_BACKUP_WORKS}" == "true" ]]; then
+  echo "Günlük yedek : ${BACKUP_DIR} (sunucunun açıldığı her gün kendiliğinden alınır)"
+else
+  cat >&2 <<'EOF'
+UYARI: Günlük yedek bir dakika içinde alınamadı. FARABİ çalışıyor; sorun çözülene kadar yedeği elle alın.
+  - Elle yedek      : bash scripts/ops/backup-db.sh
+  - Hatanın nedeni  : docker compose -f docker-compose.lan.yml --env-file .env.lan logs farabi-backup
+EOF
+fi
 if [[ "${WITH_TLS}" != "true" && "${COOKIE_SECURE:-}" == "true" ]]; then
   cat >&2 <<'EOF'
 UYARI: COOKIE_SECURE=true, ancak yerel HTTPS profili başlatılmadı. http:// adresinden giriş
@@ -182,4 +199,3 @@ yapanların oturumu sayfa yenilenince kapanır.
   - HTTPS bağlantısını başka bir sunucu sağlıyorsa bir şey yapmanız gerekmez.
 EOF
 fi
-echo "Not: Günlük yedekleme için crontab'a scripts/ops/backup-db.sh eklemeyi unutmayın."

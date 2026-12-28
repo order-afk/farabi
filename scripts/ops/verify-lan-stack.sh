@@ -46,8 +46,10 @@ COOKIE_SECURE=false
 AUTH_RATE_LIMIT_MAX=50
 AUTH_RATE_LIMIT_WINDOW_MS=60000
 BACKUP_RETENTION_DAYS=14
+BACKUP_DIR=${SMOKE_BACKUPS}
 EOF
 chmod 600 "${SMOKE_ENV}"
+mkdir -m 700 "${SMOKE_BACKUPS}"
 
 echo "==> [2/6] Docker Compose LAN yığını derlenip başlatılıyor..."
 "${compose_cmd[@]}" build
@@ -78,6 +80,25 @@ wait_healthy() {
 wait_healthy postgres
 wait_healthy farabi-api
 wait_healthy farabi-web
+
+# The newest backup without a label, which is what the next steps check and restore.
+newest_backup() {
+  find "${SMOKE_BACKUPS}" -maxdepth 1 -type f -name "farabi-db-*_??????.dump" | LC_ALL=C sort | tail -n 1
+}
+
+echo "==> Kendiliğinden alınan günlük yedek bekleniyor..."
+for _ in $(seq 1 30); do
+  [[ -n "$(newest_backup)" ]] && break
+  sleep 2
+done
+AUTOMATIC_BACKUP="$(newest_backup)"
+if [[ -z "${AUTOMATIC_BACKUP}" || ! -O "${AUTOMATIC_BACKUP}" ]]; then
+  echo "HATA: farabi-backup günlük yedeği almadı veya dosya bu kullanıcıya ait değil." >&2
+  "${compose_cmd[@]}" logs farabi-backup >&2 || true
+  ls -la "${SMOKE_BACKUPS}" >&2
+  exit 1
+fi
+echo "  -> $(basename "${AUTOMATIC_BACKUP}")"
 
 echo "==> [3/6] Sentetik seed uygulanıyor..."
 "${compose_cmd[@]}" exec -T -e NODE_ENV=development farabi-api \
@@ -151,8 +172,8 @@ ENV_FILE="${SMOKE_ENV}" \
 BACKUP_DIR="${SMOKE_BACKUPS}" \
   bash "${SCRIPT_DIR}/backup-db.sh"
 
-DUMP_FILE="$(find "${SMOKE_BACKUPS}" -maxdepth 1 -type f -name "farabi-db-*.dump" | head -n 1)"
-if [[ -z "${DUMP_FILE}" || ! -f "${DUMP_FILE}.sha256" ]]; then
+DUMP_FILE="$(newest_backup)"
+if [[ "${DUMP_FILE}" == "${AUTOMATIC_BACKUP}" || ! -f "${DUMP_FILE}.sha256" ]]; then
   echo "HATA: Yedek veya SHA-256 dosyası oluşturulamadı." >&2
   exit 1
 fi

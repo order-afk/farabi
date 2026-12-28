@@ -132,7 +132,12 @@ describe("docker-compose.lan.yml", () => {
       compose.indexOf("\nnetworks:"),
     );
     const names = [...services.matchAll(/^ {2}([\w-]+):$/gm)].map((m) => m[1]);
-    expect(names).toEqual(["postgres", "farabi-api", "farabi-web"]);
+    expect(names).toEqual([
+      "postgres",
+      "farabi-api",
+      "farabi-web",
+      "farabi-backup",
+    ]);
     expect(countMatches(services, /^ {4}logging: \*default-logging$/gm)).toBe(
       names.length,
     );
