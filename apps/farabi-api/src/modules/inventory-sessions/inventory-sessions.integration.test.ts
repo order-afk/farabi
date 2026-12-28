@@ -433,14 +433,14 @@ describe("inventory_sessions end-to-end workflow (PostgreSQL 16)", () => {
     });
     expect(isbnRes.statusCode).toBe(422);
 
-    const tcknRes = await app.inject({
+    const elevenDigitRes = await app.inject({
       method: "POST",
       url: `/api/v1/inventory/sessions/${session.id}/scans`,
       headers: authHeaders(librarianTokenA),
       payload: { code: "12345678901" },
     });
-    expect(tcknRes.statusCode).toBe(422);
-    expect(tcknRes.body).not.toContain("12345678901");
+    expect(elevenDigitRes.statusCode).toBe(422);
+    expect(elevenDigitRes.body).not.toContain("12345678901");
 
     const storedSensitive = await db
       .select({ id: inventoryScans.id })
