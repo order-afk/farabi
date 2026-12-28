@@ -5,8 +5,10 @@ import {
   isStudentBarcodePayload,
   isValidAssetCode,
   isValidEan13,
+  normalizeTurkishQBarcode,
   parseBarcode,
   readCopyLabel,
+  readInventoryScanLabel,
 } from "./barcode";
 
 describe("readCopyLabel", () => {
@@ -235,3 +237,68 @@ describe("STD student card barcode helpers", () => {
     expect(isStudentBarcodePayload("frb_card_1234567890123456")).toBe(false);
   });
 });
+
+describe("normalizeTurkishQBarcode", () => {
+  it("maps Turkish-Q asterisk separators to hyphens and Turkish I variants to ASCII I", () => {
+    expect(normalizeTurkishQBarcode(" frb*2026*000142\r\n")).toBe(
+      "frb-2026-000142",
+    );
+    expect(normalizeTurkishQBarcode("kİtap*ı1")).toBe("kItap-I1");
+  });
+
+  it("leaves frb_card_ tokens intact", () => {
+    const token = "frb_card_9f8A7b6C5d4E3f2a_1B-2c";
+    expect(normalizeTurkishQBarcode(token)).toBe(token);
+  });
+});
+
+describe("readInventoryScanLabel", () => {
+  it("accepts normal and Turkish-Q normalized asset codes", () => {
+    expect(readInventoryScanLabel("FRB*2026*000142")).toEqual({
+      ok: true,
+      assetNumber: "FRB-2026-000142",
+    });
+    expect(readInventoryScanLabel("  1453\r ")).toEqual({
+      ok: true,
+      assetNumber: "1453",
+    });
+    expect(readInventoryScanLabel("KİTAP*1")).toEqual({
+      ok: true,
+      assetNumber: "KITAP-1",
+    });
+  });
+
+  it("rejects ISBNs, student cards, and 11-digit numbers without echoing sensitive values", () => {
+    const isbn = readInventoryScanLabel("9789750719387");
+    expect(isbn.ok).toBe(false);
+    if (!isbn.ok) {
+      expect(isbn.kind).toBe("isbn");
+      expect(isbn.message).toContain("ISBN");
+    }
+
+    for (const sensitive of [
+      "STD123456789012",
+      "frb_card_synthetic_0001_alfa",
+      "12345678901",
+    ]) {
+      const res = readInventoryScanLabel(sensitive);
+      expect(res.ok, sensitive).toBe(false);
+      if (!res.ok) {
+        expect(res.kind).toBe("sensitive");
+        expect(JSON.stringify(res)).not.toContain(sensitive);
+      }
+    }
+  });
+
+  it("rejects empty and malformed barcodes as invalid", () => {
+    expect(readInventoryScanLabel("   \r\n")).toMatchObject({
+      ok: false,
+      kind: "invalid",
+    });
+    expect(readInventoryScanLabel("----")).toMatchObject({
+      ok: false,
+      kind: "invalid",
+    });
+  });
+});
+

@@ -37,6 +37,7 @@ import { registerCoverRoutes } from "./modules/covers/routes";
 import { createCoverWorker, type CoverWorkerOptions } from "./modules/covers/worker";
 import { registerCopyRoutes } from "./modules/copies/routes";
 import { registerShelfRoutes } from "./modules/inventory/shelves-routes";
+import { registerInventorySessionRoutes } from "./modules/inventory-sessions/routes";
 import { registerKioskRoutes } from "./modules/kiosk/routes";
 import { registerLabelRoutes } from "./modules/labels/routes";
 import { registerMebTransferRoutes } from "./modules/meb-transfer/routes";
@@ -274,6 +275,7 @@ export async function buildApp(
   await registerReadingRoutes(app, { db, guards, bookMetadata });
   await registerOpsRoutes(app, { db, guards });
   await registerShelfRoutes(app, { db, guards });
+  await registerInventorySessionRoutes(app, { db, guards });
   await registerKioskRoutes(app, { db });
 
   app.get(

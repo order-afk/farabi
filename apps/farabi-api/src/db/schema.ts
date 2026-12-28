@@ -34,6 +34,7 @@ import {
   type CoverBackfillStatus,
   type CoverSource,
   type CoverStatus,
+  type InventorySessionSummary,
   type SchoolSettings,
 } from "@farabi/shared";
 
@@ -626,16 +627,24 @@ export const inventorySessions = pgTable(
       .notNull()
       .references(() => schools.id, { onDelete: "restrict" }),
     unitId: uuid("unit_id"),
+    shelfLocationId: uuid("shelf_location_id"),
+    title: text("title"),
+    scopeLabel: text("scope_label"),
     startedBy: uuid("started_by")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
+    completedBy: uuid("completed_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
     status: inventorySessionStatusEnum("status")
       .notNull()
       .default("in_progress"),
     startedAt: timestamp("started_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    summaryJson: jsonb("summary_json").$type<InventorySessionSummary>(),
   },
   (t) => [
     unique("inventory_sessions_school_id_id_unique").on(t.schoolId, t.id),
@@ -644,7 +653,22 @@ export const inventorySessions = pgTable(
       foreignColumns: [libraryUnits.schoolId, libraryUnits.id],
       name: "inventory_sessions_school_unit_fk",
     }).onDelete("restrict"),
+    // Migration 0015 narrows this to ON DELETE SET NULL ("shelf_location_id"), which Drizzle cannot
+    // express. Without the column list PostgreSQL would also clear school_id.
+    foreignKey({
+      columns: [t.schoolId, t.shelfLocationId],
+      foreignColumns: [shelfLocations.schoolId, shelfLocations.id],
+      name: "inventory_sessions_school_shelf_fk",
+    }).onDelete("set null"),
+    check(
+      "inventory_sessions_shelf_requires_unit_chk",
+      sql`${t.shelfLocationId} IS NULL OR ${t.unitId} IS NOT NULL`,
+    ),
     index("inventory_sessions_school_status_idx").on(t.schoolId, t.status),
+    index("inventory_sessions_school_started_idx").on(
+      t.schoolId,
+      t.startedAt.desc(),
+    ),
   ],
 );
 
@@ -660,6 +684,9 @@ export const inventoryScans = pgTable(
     copyId: uuid("copy_id"),
     scannedCode: text("scanned_code").notNull(),
     result: inventoryScanResultEnum("result").notNull(),
+    copyLoanStatusAtScan: copyLoanStatusEnum("copy_loan_status_at_scan"),
+    copyShelfCodeAtScan: text("copy_shelf_code_at_scan"),
+    copyUnitNameAtScan: text("copy_unit_name_at_scan"),
     scannedBy: uuid("scanned_by")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -679,6 +706,14 @@ export const inventoryScans = pgTable(
       name: "inventory_scans_school_copy_fk",
     }).onDelete("restrict"),
     index("inventory_scans_school_session_idx").on(t.schoolId, t.sessionId),
+    index("inventory_scans_school_session_copy_idx")
+      .on(t.schoolId, t.sessionId, t.copyId)
+      .where(sql`${t.copyId} IS NOT NULL`),
+    index("inventory_scans_school_session_scanned_idx").on(
+      t.schoolId,
+      t.sessionId,
+      t.scannedAt.desc(),
+    ),
   ],
 );
 

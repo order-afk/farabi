@@ -271,3 +271,73 @@ export function normalizeStudentBarcodeInput(rawInput: string): string {
   return rawInput.replace(INVISIBLE_AND_WHITESPACE_RE, "").toUpperCase();
 }
 
+/**
+ * Strips invisible/control/whitespace characters and normalizes common Turkish-Q
+ * USB HID scanner artifacts (e.g. `*` emitted instead of `-` between alphanumerics,
+ * Turkish `İ`/`ı` mapped to ASCII `I`). Leaves `frb_card_` tokens untouched.
+ */
+export function normalizeTurkishQBarcode(rawInput: string): string {
+  const cleaned = rawInput.replace(INVISIBLE_AND_WHITESPACE_RE, "");
+  if (cleaned.length === 0 || /^frb_card_/i.test(cleaned)) {
+    return cleaned;
+  }
+  return cleaned
+    .replace(/[İı]/g, "I")
+    .replace(/(?<=[A-Za-z0-9])\*(?=[A-Za-z0-9])/g, "-");
+}
+
+export type InventoryScanLabelResult =
+  | { ok: true; assetNumber: string }
+  | { ok: false; kind: "isbn" | "sensitive" | "invalid"; message: string };
+
+/**
+ * Reads a physical copy barcode label during an inventory count session.
+ * Applies Turkish-Q normalization, rejects ISBNs, and refuses student cards or
+ * 11-digit potential T.C. Kimlik numbers without echoing the scanned value.
+ */
+export function readInventoryScanLabel(
+  rawInput: string,
+): InventoryScanLabelResult {
+  const normalized = normalizeTurkishQBarcode(rawInput);
+  if (normalized.length === 0) {
+    return {
+      ok: false,
+      kind: "invalid",
+      message: "Barkod içeriği boş. Lütfen demirbaş etiketini tekrar okutun.",
+    };
+  }
+
+  const parsed = parseBarcode(normalized);
+  if (parsed.kind === "ISBN_13" || /^\d{13}$/.test(parsed.normalized)) {
+    return {
+      ok: false,
+      kind: "isbn",
+      message:
+        "Bu, kitabın arkasındaki ISBN barkodu. Sayım için kütüphane etiketindeki demirbaş barkodunu okutun.",
+    };
+  }
+
+  if (
+    parsed.kind === "STUDENT_CARD" ||
+    isStudentBarcodePayload(parsed.normalized) ||
+    /^\d{11}$/.test(parsed.normalized)
+  ) {
+    return {
+      ok: false,
+      kind: "sensitive",
+      message:
+        "Bu bir kitap etiketi değil. Kütüphane etiketindeki demirbaş barkodunu okutun.",
+    };
+  }
+
+  if (parsed.kind !== "ASSET_CODE") {
+    return {
+      ok: false,
+      kind: "invalid",
+      message:
+        "Geçersiz barkod formatı. Sayım için kütüphane etiketindeki demirbaş barkodunu okutun.",
+    };
+  }
+
+  return { ok: true, assetNumber: parsed.normalized };
+}

@@ -135,6 +135,16 @@ export function ReportsIcon(props: IconProps) {
   );
 }
 
+export function ClipboardCheckIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <rect x="6" y="4" width="12" height="17" rx="2" />
+      <path d="M9 4h6v2a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4z" />
+      <path d="m9 13 2 2 4-4" />
+    </svg>
+  );
+}
+
 export function SettingsIcon(props: IconProps) {
   return (
     <svg {...baseProps(props)}>

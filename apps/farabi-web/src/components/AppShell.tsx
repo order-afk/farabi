@@ -19,6 +19,7 @@ import {
   BookmarkIcon,
   BranchesIcon,
   CatalogIcon,
+  ClipboardCheckIcon,
   CloseIcon,
   DeskIcon,
   FarabiMarkIcon,
@@ -42,6 +43,7 @@ import { SchoolLogoBadge } from "./SchoolLogoBadge";
 
 const CatalogPage = lazy(() => import("./CatalogPage"));
 const CirculationDeskPage = lazy(() => import("./CirculationDeskPage"));
+const InventorySessionsPage = lazy(() => import("./InventorySessionsPage"));
 const LoansPage = lazy(() => import("./LoansPage"));
 const MaterialDetailPage = lazy(() => import("./MaterialDetailPage"));
 const OpsSettingsPage = lazy(() => import("./OpsSettingsPage"));
@@ -121,6 +123,11 @@ function getNavGroupsForRole(role: UserRole): ReadonlyArray<NavGroup> {
           { id: "students", label: "Öğrenciler", icon: StudentsIcon },
           { id: "teachers", label: "Öğretmenler", icon: UserIcon },
           { id: "units", label: "Birimler", icon: BranchesIcon },
+          {
+            id: "inventory-count",
+            label: "Envanter Sayımı",
+            icon: ClipboardCheckIcon,
+          },
         ],
       },
       {
@@ -262,9 +269,11 @@ export function AppShell({
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
 
-  // The desk and the scan page listen to the USB scanner themselves.
+  // The desk and the inventory count pages listen to the USB scanner themselves.
   const showTopbarLookup =
-    canMutateInventory && activeSection !== "circulation";
+    canMutateInventory &&
+    activeSection !== "circulation" &&
+    activeSection !== "inventory-count";
 
   const roleLabel = USER_ROLE_LABELS_TR[user.role];
   const modeLabel = isLibrarianMode
@@ -563,6 +572,10 @@ export function AppShell({
 
     if (activeSection === "units" && canMutateInventory) {
       return <UnitsPage canMutate={canMutateInventory} />;
+    }
+
+    if (activeSection === "inventory-count" && canMutateInventory) {
+      return <InventorySessionsPage schoolName={user.schoolName} />;
     }
 
     if (activeSection === "transfer" && canMutateInventory) {

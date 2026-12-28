@@ -16,4 +16,4 @@ export * from "./reports-schemas";
 export * from "./reading-schemas";
 export * from "./author-similarity";
 export * from "./shelf-kiosk-schemas";
-
+export * from "./inventory-session-schemas";
