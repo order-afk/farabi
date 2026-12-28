@@ -20,6 +20,7 @@ import {
   EditShelvesDialog,
   MoveCopiesDialog,
 } from "./ShelfBulkDialogs";
+import { PlaceOnShelfDialog } from "./PlaceOnShelfDialog";
 import { filterShelves, ShelfList, type ShelfFilter } from "./ShelfList";
 
 const ROW_LETTERS = Array.from({ length: 26 }, (_, i) =>
@@ -33,6 +34,7 @@ interface ShelvesPanelProps {
 
 export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
   const [shelves, setShelves] = useState<ShelfLocationDto[]>([]);
+  const [unshelvedCount, setUnshelvedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
 
   const [filter, setFilter] = useState<ShelfFilter>("all");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  const [dialog, setDialog] = useState<"edit" | "move" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "move" | "delete" | "place" | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   /** Shelves whose switch, or a bulk action, is waiting for the server. */
   const pending = useRef(new Set<string>());
@@ -84,6 +86,7 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
       const res = await listShelves({ includeInactive: true });
       keepFocus.current = true;
       setShelves(res.items);
+      setUnshelvedCount(res.unshelvedCopyCount);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : "Fiziksel raflar yüklenemedi.",
@@ -271,20 +274,35 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
             Birimlere göre A1–D4 raf kodlarını oluşturun, nüshalara atayın ve A4
             QR raf etiketlerini indirin.
           </p>
+          {unshelvedCount > 0 && (
+            <p data-testid="unshelved-count" className="text-sm font-semibold mt-1.5 tabular-nums">
+              {unshelvedCount} nüshanın rafı yok.
+            </p>
+          )}
         </div>
 
         {canMutate && (
-          <button
-            type="button"
-            onClick={() => void handleDownloadPdf()}
-            disabled={downloadingPdf || !shelves.some((s) => s.isActive)}
-            data-testid="shelf-stickers-pdf-btn"
-            className="farabi-btn-primary rounded px-3.5 py-2 text-xs font-bold cursor-pointer shrink-0"
-          >
-            {downloadingPdf
-              ? "PDF Hazırlanıyor..."
-              : "QR Raf Etiketi İndir (A4 PDF)"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setDialog("place")}
+              data-testid="place-open"
+              className="farabi-btn-primary rounded px-3.5 py-2 text-xs font-bold cursor-pointer"
+            >
+              Kitapları Rafa Yerleştir
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDownloadPdf()}
+              disabled={downloadingPdf || !shelves.some((s) => s.isActive)}
+              data-testid="shelf-stickers-pdf-btn"
+              className="farabi-btn-secondary rounded px-3.5 py-2 text-xs font-bold cursor-pointer"
+            >
+              {downloadingPdf
+                ? "PDF Hazırlanıyor..."
+                : "QR Raf Etiketi İndir (A4 PDF)"}
+            </button>
+          </div>
         )}
       </div>
 
@@ -595,6 +613,18 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
         )}
       </div>
 
+      {dialog === "place" && (
+        <PlaceOnShelfDialog
+          shelves={shelves}
+          units={activeUnits}
+          initialShelfId={selected.length === 1 ? selected[0]!.id : ""}
+          returnFocusRef={listRef}
+          onClose={() => {
+            setDialog(null);
+            void loadShelves();
+          }}
+        />
+      )}
       {dialog === "edit" && (
         <EditShelvesDialog
           shelves={selected}

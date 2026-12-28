@@ -6,7 +6,29 @@ import {
   isValidAssetCode,
   isValidEan13,
   parseBarcode,
+  readCopyLabel,
 } from "./barcode";
+
+describe("readCopyLabel", () => {
+  it("reads asset numbers as a scanner sends them", () => {
+    expect(readCopyLabel(" frb-000042\r")).toEqual({ ok: true, assetNumber: "FRB-000042" });
+    expect(readCopyLabel("1453")).toEqual({ ok: true, assetNumber: "1453" });
+  });
+
+  it("explains an ISBN, and refuses cards without repeating their code", () => {
+    for (const isbn of ["9789750719387", "9789750719380"]) {
+      expect(readCopyLabel(isbn)).toMatchObject({
+        ok: false,
+        message: expect.stringContaining("ISBN"),
+      });
+    }
+    for (const code of ["STD123456789012", "frb_card_synthetic_0001_alfa", "11111111111", ""]) {
+      const result = readCopyLabel(code);
+      expect(result.ok, code).toBe(false);
+      if (code) expect(JSON.stringify(result)).not.toContain(code);
+    }
+  });
+});
 
 describe("isValidEan13", () => {
   it("accepts valid 978 and 979 EAN-13 codes", () => {

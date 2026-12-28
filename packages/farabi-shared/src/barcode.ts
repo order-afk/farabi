@@ -224,6 +224,35 @@ export function isValidAssetCode(value: string): boolean {
   return parseBarcode(value).kind === "ASSET_CODE";
 }
 
+/**
+ * Reads the number on a book's label. Any other code is refused with a message for the librarian,
+ * which never repeats the code: it may come from a student card or an identity card.
+ */
+export function readCopyLabel(
+  rawInput: string,
+): { ok: true; assetNumber: string } | { ok: false; message: string } {
+  const parsed = parseBarcode(rawInput);
+  if (parsed.kind === "ISBN_13" || /^\d{13}$/.test(parsed.normalized)) {
+    return {
+      ok: false,
+      message:
+        "Bu, kitabın arkasındaki ISBN barkodu. Kütüphane etiketindeki barkodu okutun.",
+    };
+  }
+  if (
+    parsed.kind !== "ASSET_CODE" ||
+    isStudentBarcodePayload(parsed.normalized) ||
+    /^\d{11}$/.test(parsed.normalized)
+  ) {
+    return {
+      ok: false,
+      message:
+        "Bu bir kitap etiketi değil. Kütüphane etiketindeki barkodu okutun.",
+    };
+  }
+  return { ok: true, assetNumber: parsed.normalized };
+}
+
 const STUDENT_BARCODE_RE = /^STD[A-Z0-9]{1,29}$/;
 
 /**

@@ -15,6 +15,7 @@ import {
   shelfBulkResponseSchema,
   shelfLocationDtoSchema,
   shelfLocationsListResponseSchema,
+  shelfPlacementResponseSchema,
   type BarcodeLookupResponse,
   type BatchCreateShelvesGridInput,
   type BatchCreateShelvesResponse,
@@ -34,6 +35,7 @@ import {
   type ShelfBulkResponse,
   type ShelfLocationDto,
   type ShelfLocationsListResponse,
+  type ShelfPlacementResponse,
   type UpdateCopyInput,
   type UpdateLibraryUnitInput,
   type UpdateMaterialInput,
@@ -365,6 +367,22 @@ export function updateShelf(
     {
       method: "PATCH",
       body: JSON.stringify(input),
+    },
+  );
+}
+
+/** Puts the copy with this label on the shelf. */
+export function placeCopyOnShelf(
+  shelfId: string,
+  code: string,
+): Promise<ShelfPlacementResponse> {
+  return requestJson(
+    `/api/v1/inventory/shelves/${encodeURIComponent(shelfId)}/copies`,
+    shelfPlacementResponseSchema,
+    "Kitap rafa yerleştirilemedi.",
+    {
+      method: "POST",
+      body: JSON.stringify({ code }),
     },
   );
 }

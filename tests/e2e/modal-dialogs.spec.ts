@@ -143,6 +143,10 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
     await page.getByTestId("shelf-single-submit").click();
     await page.getByRole("checkbox", { name: `${code} rafını seç` }).check();
     await checkDialog(page, {
+      name: "Kitapları Rafa Yerleştir",
+      trigger: page.getByTestId("place-open"),
+    });
+    await checkDialog(page, {
       name: "Rafları Toplu Düzenle",
       trigger: page.getByTestId("shelf-bulk-edit"),
     });

@@ -80,6 +80,7 @@ export const AUDIT_ACTION_LABELS_TR: Readonly<Record<string, string>> = {
   COPY_CREATED: "Nüsha Ekleme",
   COPY_UPDATED: "Nüsha Güncelleme",
   COPY_DELETED: "Nüsha Arşivleme",
+  COPY_SHELVED: "Okutarak Rafa Yerleştirme",
   UNIT_CREATED: "Birim Ekleme",
   UNIT_UPDATED: "Birim Güncelleme",
   SHELF_CREATED: "Fiziksel Raf Eklendi",
