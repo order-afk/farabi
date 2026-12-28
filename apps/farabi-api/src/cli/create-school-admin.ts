@@ -5,8 +5,6 @@
  * Prompts for its input so the password never appears in process arguments,
  * environment variables or shell history. Piped stdin (one answer per line) also works.
  */
-import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
 import { newUsernameSchema, strongPasswordSchema } from "@farabi/shared";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -19,12 +17,10 @@ import {
   type FarabiDatabase,
 } from "../db/index";
 import { hashPassword } from "../modules/auth/crypto";
-
-/** An expected failure whose Turkish message is safe to show the operator. */
-class BootstrapError extends Error {}
+import { CliError, createPrompter, runCommand } from "./terminal";
 
 const ADMIN_EXISTS_MESSAGE =
-  "Bu veritabanında zaten bir okul yöneticisi var. Komut yalnızca ilk kurulumda çalışır; hiçbir değişiklik yapılmadı.";
+  "Bu veritabanında zaten bir okul yöneticisi var. Komut yalnızca ilk kurulumda çalışır; hiçbir değişiklik yapılmadı. Yönetici parolası unutulduysa src/cli/reset-admin-password.ts komutunu kullanın.";
 
 /** Serializes concurrent bootstrap runs ("FRBA"). */
 const BOOTSTRAP_LOCK_KEY = 0x46524241;
@@ -64,7 +60,7 @@ async function assertNoAdminExists(
     .where(eq(memberships.role, "school_admin"))
     .limit(1);
   if (admin) {
-    throw new BootstrapError(ADMIN_EXISTS_MESSAGE);
+    throw new CliError(ADMIN_EXISTS_MESSAGE);
   }
 }
 
@@ -89,7 +85,7 @@ async function createFirstSchoolAdmin(
       .onConflictDoNothing({ target: schools.code })
       .returning({ id: schools.id });
     if (!school) {
-      throw new BootstrapError("Bu okul kodu zaten kayıtlı.");
+      throw new CliError("Bu okul kodu zaten kayıtlı.");
     }
 
     const [user] = await tx
@@ -102,7 +98,7 @@ async function createFirstSchoolAdmin(
       .onConflictDoNothing({ target: users.username })
       .returning({ id: users.id });
     if (!user) {
-      throw new BootstrapError("Bu kullanıcı adı zaten kayıtlı.");
+      throw new CliError("Bu kullanıcı adı zaten kayıtlı.");
     }
 
     await tx.insert(memberships).values({
@@ -118,69 +114,6 @@ async function createFirstSchoolAdmin(
       entityId: user.id,
     });
   });
-}
-
-function createPrompter() {
-  const interactive = Boolean(process.stdin.isTTY);
-  let muted = false;
-  // readline echoes typed characters here; dropping them hides the password.
-  const echo = new Writable({
-    write(chunk, _encoding, done) {
-      if (interactive && !muted) {
-        process.stdout.write(chunk);
-      }
-      done();
-    },
-  });
-  const rl = createInterface({
-    input: process.stdin,
-    output: echo,
-    terminal: interactive,
-  });
-  const lines = rl[Symbol.asyncIterator]();
-
-  async function readAnswer(label: string, hidden: boolean): Promise<string> {
-    if (interactive) {
-      rl.setPrompt(`${label}: `);
-      rl.prompt();
-    } else {
-      process.stdout.write(`${label}: `);
-    }
-    muted = hidden;
-    const next = await lines.next();
-    muted = false;
-    if (hidden || !interactive) {
-      process.stdout.write("\n");
-    }
-    if (next.done) {
-      throw new BootstrapError("Giriş tamamlanmadı; hiçbir kayıt oluşturulmadı.");
-    }
-    return next.value;
-  }
-
-  return {
-    /** Asks again after an invalid answer at a terminal; fails for piped input. */
-    async ask(
-      label: string,
-      schema: z.ZodType<string>,
-      options: { hidden?: boolean } = {},
-    ): Promise<string> {
-      for (;;) {
-        const parsed = schema.safeParse(
-          await readAnswer(label, options.hidden ?? false),
-        );
-        if (parsed.success) {
-          return parsed.data;
-        }
-        const message = parsed.error.issues[0]?.message ?? "Geçersiz değer.";
-        if (!interactive) {
-          throw new BootstrapError(message);
-        }
-        process.stdout.write(`  ${message}\n`);
-      }
-    },
-    close: () => rl.close(),
-  };
 }
 
 async function promptForInput(): Promise<BootstrapInput> {
@@ -211,21 +144,6 @@ async function promptForInput(): Promise<BootstrapInput> {
   }
 }
 
-/** Never prints raw driver errors: they can contain query parameters. */
-function describeFailure(err: unknown): string {
-  if (err instanceof BootstrapError) {
-    return err.message;
-  }
-  const source = err instanceof Error && err.cause ? err.cause : err;
-  const code =
-    typeof source === "object" && source !== null && "code" in source
-      ? String(source.code)
-      : "bilinmiyor";
-  return code === "42P01"
-    ? "Veritabanı tabloları bulunamadı. Önce scripts/ops/setup-pardus.sh betiğini çalıştırın."
-    : `Veritabanı işlemi tamamlanamadı (hata kodu: ${code}).`;
-}
-
 async function main(): Promise<void> {
   const { db, pool } = createDbClient();
   try {
@@ -240,7 +158,4 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(`HATA: ${describeFailure(err)}`);
-  process.exitCode = 1;
-});
+runCommand(main);

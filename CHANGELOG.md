@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- School administrators manage the accounts that run the library on the new page "Görevliler": they add librarians, duty students and further administrators, deactivate and reactivate them, and reset forgotten passwords. Until now an installation had only the one administrator account from `create-school-admin`. New accounts and resets come with a temporary password that is shown once and replaced at the first login. Nobody can deactivate their own account, so a school always keeps an administrator. In the API: `GET` and `POST /api/v1/staff`, `PATCH /api/v1/staff/:userId`, `POST /api/v1/staff/:userId/reset-password`.
+- When no administrator can sign in any more, the server command `src/cli/reset-admin-password.ts` gives one of them a temporary password ([docs/lan-deployment.md](docs/lan-deployment.md)).
+
 ## [2.4.0] - 2026-12-28
 
 Printed library cards with a login code, a read-only student portal, e-Okul student lists, book imports that no longer create duplicates, and faster covers (PR #72–#79).

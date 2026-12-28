@@ -1,27 +1,45 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { TeacherCredentialsResponse } from "@farabi/shared";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import type { CreateTeacherInput } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
-import { createTeacher } from "../lib/teachers-client";
 import { ModalDialog } from "./ModalDialog";
-import { TeacherCredentials } from "./TeacherCredentials";
+import { OneTimeCredentials, type IssuedLogin } from "./OneTimeCredentials";
 
-interface CreateTeacherDialogProps {
+interface CreateAccountDialogProps {
+  title: string;
+  issuedTitle: string;
+  testId: string;
+  create: (
+    input: CreateTeacherInput,
+  ) => Promise<IssuedLogin & { fullName: string }>;
+  /** Fields that only this kind of account has. */
+  children?: ReactNode;
   onCancel: () => void;
   /** The account exists; the dialog stays open to show its password. */
   onCreated: (fullName: string) => void;
   onClose: () => void;
 }
 
-export function CreateTeacherDialog({
+export function CreateAccountDialog({
+  title,
+  issuedTitle,
+  testId,
+  create,
+  children,
   onCancel,
   onCreated,
   onClose,
-}: CreateTeacherDialogProps) {
+}: CreateAccountDialogProps) {
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<TeacherCredentialsResponse | null>(null);
+  const [created, setCreated] = useState<IssuedLogin | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -36,11 +54,11 @@ export function CreateTeacherDialog({
     setSaving(true);
     setError(null);
     try {
-      const response = await createTeacher({ fullName, username });
-      setCreated(response);
-      onCreated(response.teacher.fullName);
+      const account = await create({ fullName, username });
+      setCreated(account);
+      onCreated(account.fullName);
     } catch (err) {
-      setError(formatApiError(err, "Öğretmen hesabı oluşturulamadı."));
+      setError(formatApiError(err, "Hesap oluşturulamadı."));
     } finally {
       setSaving(false);
     }
@@ -48,18 +66,18 @@ export function CreateTeacherDialog({
 
   return (
     <ModalDialog
-      labelledBy="create-teacher-title"
+      labelledBy="create-account-title"
       onClose={onCancel}
       // The password is shown only once: Escape must not throw it away.
       busy={saving || created !== null}
-      testId="create-teacher-dialog"
+      testId={testId}
     >
-      <h2 id="create-teacher-title" className="text-base font-bold">
-        {created ? "Öğretmen Giriş Bilgileri" : "Yeni Öğretmen Hesabı"}
+      <h2 id="create-account-title" className="text-base font-bold">
+        {created ? issuedTitle : title}
       </h2>
 
       {created ? (
-        <TeacherCredentials issued={created} onClose={onClose} />
+        <OneTimeCredentials issued={created} onClose={onClose} />
       ) : (
         <form
           onSubmit={(event) => void handleSubmit(event)}
@@ -67,14 +85,14 @@ export function CreateTeacherDialog({
         >
           <div className="space-y-1">
             <label
-              htmlFor="new-teacher-name"
+              htmlFor="new-account-name"
               className="block text-sm font-semibold"
             >
               Ad Soyad
             </label>
             <input
               ref={nameRef}
-              id="new-teacher-name"
+              id="new-account-name"
               type="text"
               required
               minLength={2}
@@ -88,13 +106,13 @@ export function CreateTeacherDialog({
           </div>
           <div className="space-y-1">
             <label
-              htmlFor="new-teacher-username"
+              htmlFor="new-account-username"
               className="block text-sm font-semibold"
             >
               Kullanıcı Adı
             </label>
             <input
-              id="new-teacher-username"
+              id="new-account-username"
               type="text"
               required
               minLength={3}
@@ -102,14 +120,14 @@ export function CreateTeacherDialog({
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
-              aria-describedby="new-teacher-username-hint"
+              aria-describedby="new-account-username-hint"
               value={username}
               readOnly={saving}
               onChange={(event) => setUsername(event.target.value)}
               className="farabi-input w-full px-3 py-1.5 text-sm"
             />
             <p
-              id="new-teacher-username-hint"
+              id="new-account-username-hint"
               className="text-xs"
               style={{ color: "var(--farabi-text-muted)" }}
             >
@@ -117,6 +135,7 @@ export function CreateTeacherDialog({
               Türkçe harf, boşluk ve T.C. kimlik numarası kullanmayın.
             </p>
           </div>
+          {children}
 
           {error && (
             <div

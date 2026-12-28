@@ -164,6 +164,27 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
     });
   });
 
+  test("staff accounts: new, password reset and deactivation", async ({ page }) => {
+    await login(page, "synthetic.school.admin");
+    await page.getByTestId("nav-staff").click();
+    const row = page
+      .getByTestId("staff-table")
+      .getByRole("row")
+      .filter({ hasText: "synthetic.librarian" });
+    await checkDialog(page, {
+      name: "Yeni Görevli Hesabı",
+      trigger: page.getByTestId("new-staff-button"),
+    });
+    await checkDialog(page, {
+      name: "Görevli Parolasını Sıfırla",
+      trigger: row.getByRole("button", { name: /^Parola Sıfırla/ }),
+    });
+    await checkDialog(page, {
+      name: "Görevli Hesabını Pasife Al",
+      trigger: row.getByRole("button", { name: /^Pasife Al/ }),
+    });
+  });
+
   test("password change, on desktop and from the phone's account menu", async ({
     page,
   }) => {

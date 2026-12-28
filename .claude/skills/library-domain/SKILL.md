@@ -46,7 +46,7 @@ Keep availability and physical condition strictly separate:
   - Export must produce the exact same 6-column structure for MEB reporting compatibility.
 
 ## 6. Roles & Permissions
-- **`school_admin`:** Full school configuration (`settings_json`), user/role management, reports, and catalog/circulation operations.
+- **`school_admin`:** Full school configuration (`settings_json`), staff accounts (`/api/v1/staff`), reports, and catalog/circulation operations.
 - **`librarian`:** Catalog management, MEB Excel import/export, checkout/return, reservations, damage reports, inventory audits, and label printing.
 - **`student_assistant`:** Library club duty student (*Nöbetçi Öğrenci*) with **restricted** permissions: allowed to perform checkout, return, and inventory scans only; forbidden from deleting copies, editing `settings_json`, importing/exporting Excel, or managing user accounts.
 - **`teacher`:** Self-service catalog search, reservations, and up to 5 active loans.

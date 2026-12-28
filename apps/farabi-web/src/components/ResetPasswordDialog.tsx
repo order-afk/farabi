@@ -1,30 +1,36 @@
 import { useState } from "react";
-import type { TeacherAccountDto, TeacherCredentialsResponse } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
-import { resetTeacherPassword } from "../lib/teachers-client";
 import { ModalDialog } from "./ModalDialog";
-import { TeacherCredentials } from "./TeacherCredentials";
+import { OneTimeCredentials, type IssuedLogin } from "./OneTimeCredentials";
 
-interface ResetTeacherPasswordDialogProps {
-  teacher: TeacherAccountDto;
+interface ResetPasswordDialogProps {
+  title: string;
+  issuedTitle: string;
+  testId: string;
+  account: { fullName: string; username: string };
+  reset: () => Promise<IssuedLogin>;
   onClose: () => void;
 }
 
-export function ResetTeacherPasswordDialog({
-  teacher,
+export function ResetPasswordDialog({
+  title,
+  issuedTitle,
+  testId,
+  account,
+  reset,
   onClose,
-}: ResetTeacherPasswordDialogProps) {
+}: ResetPasswordDialogProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [issued, setIssued] = useState<TeacherCredentialsResponse | null>(null);
+  const [issued, setIssued] = useState<IssuedLogin | null>(null);
 
   const handleConfirm = async () => {
     setSaving(true);
     setError(null);
     try {
-      setIssued(await resetTeacherPassword(teacher.userId));
+      setIssued(await reset());
     } catch (err) {
-      setError(formatApiError(err, "Öğretmen parolası sıfırlanamadı."));
+      setError(formatApiError(err, "Parola sıfırlanamadı."));
     } finally {
       setSaving(false);
     }
@@ -32,23 +38,23 @@ export function ResetTeacherPasswordDialog({
 
   return (
     <ModalDialog
-      labelledBy="reset-teacher-password-title"
+      labelledBy="reset-password-title"
       onClose={onClose}
       // The password is shown only once: Escape must not throw it away.
       busy={saving || issued !== null}
-      testId="reset-teacher-password-dialog"
+      testId={testId}
     >
-      <h2 id="reset-teacher-password-title" className="text-base font-bold">
-        {issued ? "Öğretmen Giriş Bilgileri" : "Öğretmen Parolasını Sıfırla"}
+      <h2 id="reset-password-title" className="text-base font-bold">
+        {issued ? issuedTitle : title}
       </h2>
 
       {issued ? (
-        <TeacherCredentials issued={issued} onClose={onClose} />
+        <OneTimeCredentials issued={issued} onClose={onClose} />
       ) : (
         <>
           <p className="text-sm">
-            <strong>{teacher.fullName}</strong>{" "}
-            <span className="font-mono">({teacher.username})</span> için önceki
+            <strong>{account.fullName}</strong>{" "}
+            <span className="font-mono">({account.username})</span> için önceki
             parola ve açık oturumlar geçersiz olur, yeni bir geçici parola
             oluşturulur.
           </p>

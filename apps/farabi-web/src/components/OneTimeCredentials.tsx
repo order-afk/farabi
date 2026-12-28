@@ -1,19 +1,19 @@
 import { useState } from "react";
 
+export interface IssuedLogin {
+  readonly schoolCode: string;
+  readonly username: string;
+  readonly temporaryPassword: string;
+}
+
 interface OneTimeCredentialsProps {
-  schoolCode: string;
-  username: string;
-  temporaryPassword: string;
+  issued: IssuedLogin;
   onClose: () => void;
 }
 
 /** Login details that the server hands out only once, for a dialog that shows nothing else. */
-export function OneTimeCredentials({
-  schoolCode,
-  username,
-  temporaryPassword,
-  onClose,
-}: OneTimeCredentialsProps) {
+export function OneTimeCredentials({ issued, onClose }: OneTimeCredentialsProps) {
+  const { schoolCode, username, temporaryPassword } = issued;
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
 
   const handleCopy = async () => {
@@ -34,6 +34,18 @@ export function OneTimeCredentials({
 
   return (
     <>
+      <p
+        className="rounded border p-2.5 text-xs font-medium"
+        style={{
+          backgroundColor: "var(--farabi-gold-soft)",
+          borderColor: "var(--farabi-gold)",
+          color: "var(--farabi-gold-text)",
+        }}
+      >
+        Bu geçici parola yalnızca bir kez gösterilir. Bilgileri hesabın sahibine
+        iletmeden pencereyi kapatmayın. Hesabın sahibi bu parolayla girince
+        kendi parolasını belirler.
+      </p>
       <dl
         className="rounded border p-3 space-y-2 text-sm tabular-nums"
         style={{

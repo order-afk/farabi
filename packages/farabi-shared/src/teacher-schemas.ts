@@ -1,11 +1,10 @@
 import { z } from "zod";
-import { newUsernameSchema } from "./auth-schemas";
+import { newFullNameSchema, newUsernameSchema } from "./auth-schemas";
 import {
   teacherSummaryDtoSchema,
   teachersListQuerySchema,
 } from "./circulation-schemas";
 import { paginatedMetaSchema } from "./inventory-schemas";
-import { containsPersonalNumber } from "./personal-number";
 import { activeFilterSchema } from "./student-schemas";
 
 /** Teacher accounts of the school, inactive ones included. */
@@ -18,21 +17,7 @@ export type TeacherAccountsListQuery = z.infer<
 >;
 
 export const createTeacherSchema = z.strictObject({
-  fullName: z
-    .string({ error: "Ad soyad zorunludur." })
-    .trim()
-    .transform((value) => value.replace(/\s+/g, " "))
-    .pipe(
-      z
-        .string()
-        .min(2, "Ad soyad en az 2 karakter olmalıdır.")
-        .max(120, "Ad soyad en fazla 120 karakter olabilir.")
-        .regex(/^\P{Cc}*$/u, "Ad soyad geçersiz karakter içeriyor.")
-        .refine(
-          (value) => !containsPersonalNumber(value),
-          "Ad soyad alanına T.C. kimlik numarası veya telefon numarası yazılamaz.",
-        ),
-    ),
+  fullName: newFullNameSchema,
   username: newUsernameSchema,
 });
 

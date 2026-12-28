@@ -27,6 +27,7 @@ Türkçe | [English](README.en.md)
 - **Barkod ve dolaşım masası:** USB HID klavye-barkod okuyucularla 2 okutmalı ödünç verme, 1 okutmalı iade, süre uzatma, FIFO rezervasyon kuyruğu, kayıp ödünç kapatma/bulundu işlemi, öğretmen hesapları ve ayrı öğretmen ödünç limiti (`maxTeacherLoans`). İsteğe bağlı yerel ağ HTTPS (`--with-tls`) ile çevrimdışı kamera tarama (Code 128, EAN-13/EAN-8).
 - **Fiziksel raf düzeni ve çevrimdışı etiketler:** `Birimler` ekranında `A1`–`D4` toplu raf dizisi oluşturma, toplu aktif/pasif/taşıma/silme ve saf TypeScript ISO/IEC 18004 vektör QR raf etiketi (A4 3×5 PDF). Ayrıca dahili `DejaVuSans` Türkçe yazı tipleriyle A4 Code 128 kitap etiketi PDF üretimi.
 - **Basılı öğrenci kartları:** `Öğrenciler` ekranından kartsız öğrenciler, bir sınıf veya seçilen öğrenciler için A4 sayfada 10 kart (2×5); her kartta masada okutulan rastgele Code 128 barkod ve portala giriş için 6 haneli kart kodu bulunur. Öğrencinin aynı anda tek geçerli kartı olur.
+- **Görevli hesapları:** Okul yöneticisi `Görevliler` ekranında kütüphaneci, görevli öğrenci ve başka yönetici hesapları açar, pasife alır ve unutulan parolaları sıfırlar. Okul yöneticisiz kalmaz; hiçbir yönetici giremiyorsa parola sunucudan tek komutla sıfırlanır (`reset-admin-password`).
 - **MEB Excel aktarımı ve raporlar:** MEB 6 sütunlu `.xlsx` önizleme/onaylı içe-dışa aktarım (formül enjeksiyon korumalı; aynı liste yeniden aktarıldığında eserler çiftlenmez, istenirse yalnızca mevcut eserlerin eksik ISBN, yayınevi ve yıl bilgisi tamamlanır), e-Okul sütun adlarını tanıyan KVKK izin listeli toplu öğrenci aktarımı, sınıf/şube bazında toplu pasife alma, gecikenler ve dönem sonu ilişik kesme `.xlsx` dışa aktarımı, `Ayın Okurları` A4 ödül belgesi.
 - **Salt okunur öğrenci portalı:** Öğrenci, okul numarası ve kart koduyla girer; `Okuduklarım`, `Ödünç & Rezervasyonlarım` ve `Okulda Popüler Kitaplar` sayfalarını görür. Süre uzatma ve rezervasyon masada yapılır.
 - **Kitap kapakları:** Eksik kapaklar sunucu tarafında ISBN ile, yönetici başlatırsa başlık ve yazarla da aranır (Open Library / isteğe bağlı Google Books); iş duraklatılıp sürdürülebilir. Kapağı bulunmayan kitaba çevrimdışı, geometrik bir kapak çizilir.
@@ -70,7 +71,7 @@ Düşük RAM tüketimli Docker Compose yığınını (`Nginx :8080`, dahili `Pos
 bash scripts/ops/setup-pardus.sh
 ```
 
-Ön koşullar, ilk okul yöneticisinin oluşturulması (`create-school-admin`), güvenlik duvarı kuralları, 14 günlük dönen `pg_dump` / `restore-db.sh` yedekleme-geri yükleme akışı ve isteğe bağlı yerel ağ HTTPS/TLS (`--with-tls`) kurulumu için [docs/lan-deployment.md](docs/lan-deployment.md) belgesine bakın.
+Ön koşullar, ilk okul yöneticisinin oluşturulması (`create-school-admin`), unutulan yönetici parolası (`reset-admin-password`), güvenlik duvarı kuralları, 14 günlük dönen `pg_dump` / `restore-db.sh` yedekleme-geri yükleme akışı ve isteğe bağlı yerel ağ HTTPS/TLS (`--with-tls`) kurulumu için [docs/lan-deployment.md](docs/lan-deployment.md) belgesine bakın.
 
 ### Yerel Geliştirme Ortamı
 Gereksinimler: Node.js `>= 22`, `pnpm >= 9.15.0` ve Docker Compose (veya yerel PostgreSQL 16).
