@@ -124,9 +124,7 @@ describe("Closing a loan as lost (PostgreSQL 16)", () => {
     };
   }
 
-  async function createStudent(
-    options: { userId?: string; section?: string } = {},
-  ) {
+  async function createStudent() {
     const [student] = await db
       .insert(students)
       .values({
@@ -135,8 +133,7 @@ describe("Closing a loan as lost (PostgreSQL 16)", () => {
         firstName: "Sentetik",
         lastName: "Öğrenci",
         grade: "9",
-        section: options.section ?? "A",
-        userId: options.userId ?? null,
+        section: "A",
       })
       .returning({ id: students.id });
     return student!.id;
@@ -452,8 +449,13 @@ describe("Closing a loan as lost (PostgreSQL 16)", () => {
 
   it("is refused to everyone but the school's own librarians and administrators", async () => {
     const studentUser = await createUser("student");
-    // Not even the borrower may do it.
-    const loan = await lendCopy(await createStudent({ userId: studentUser.id }));
+    // Not even the borrower may do it. Lend to the student record the login already made: with a second
+    // one for the same user, the API may check the token against the one without a card code (401).
+    const [borrower] = await db
+      .select({ id: students.id })
+      .from(students)
+      .where(eq(students.userId, studentUser.id));
+    const loan = await lendCopy(borrower!.id);
 
     for (const [who, token, status] of [
       ["nobody", null, 401],
