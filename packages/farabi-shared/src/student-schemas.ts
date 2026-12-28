@@ -196,71 +196,6 @@ export const revokeCardSchema = z.object({
 
 export type RevokeCardInput = z.infer<typeof revokeCardSchema>;
 
-export const studentCardsPdfRequestSchema = z.object({
-  studentIds: z
-    .array(
-      z
-        .string({ error: "Öğrenci kimliği metin olmalıdır." })
-        .uuid("Geçersiz öğrenci kimliği."),
-    )
-    .max(
-      STUDENT_CARDS_PDF_MAX_CARDS,
-      `Tek seferde en fazla ${STUDENT_CARDS_PDF_MAX_CARDS} öğrenci kartı yazdırılabilir.`,
-    )
-    .optional(),
-  grade: z.preprocess(
-    preprocessOptionalTrimmedString,
-    z
-      .string({ error: "Sınıf filtresi metin olmalıdır." })
-      .max(16, "Sınıf filtresi en fazla 16 karakter olabilir.")
-      .optional(),
-  ),
-  section: z.preprocess(
-    preprocessOptionalTrimmedString,
-    z
-      .string({ error: "Şube filtresi metin olmalıdır." })
-      .max(16, "Şube filtresi en fazla 16 karakter olabilir.")
-      .optional(),
-  ),
-  gradeSection: z.preprocess(
-    preprocessOptionalTrimmedString,
-    z
-      .string({ error: "Sınıf / Şube filtresi metin olmalıdır." })
-      .max(40, "Sınıf / Şube filtresi en fazla 40 karakter olabilir.")
-      .optional(),
-  ),
-});
-
-export type StudentCardsPdfRequest = z.infer<
-  typeof studentCardsPdfRequestSchema
->;
-
-export const studentCardsPdfQuerySchema = z.object({
-  grade: z.preprocess(
-    preprocessOptionalTrimmedString,
-    z
-      .string({ error: "Sınıf filtresi metin olmalıdır." })
-      .max(16, "Sınıf filtresi en fazla 16 karakter olabilir.")
-      .optional(),
-  ),
-  section: z.preprocess(
-    preprocessOptionalTrimmedString,
-    z
-      .string({ error: "Şube filtresi metin olmalıdır." })
-      .max(16, "Şube filtresi en fazla 16 karakter olabilir.")
-      .optional(),
-  ),
-  gradeSection: z.preprocess(
-    preprocessOptionalTrimmedString,
-    z
-      .string({ error: "Sınıf / Şube filtresi metin olmalıdır." })
-      .max(40, "Sınıf / Şube filtresi en fazla 40 karakter olabilir.")
-      .optional(),
-  ),
-});
-
-export type StudentCardsPdfQuery = z.infer<typeof studentCardsPdfQuerySchema>;
-
 export const STUDENT_CARD_ISSUE_PDF_MODES = [
   "unissued",
   "class",
@@ -444,13 +379,6 @@ export const paginatedStudentsResponseSchema = z.object({
 export type PaginatedStudentsResponse = z.infer<
   typeof paginatedStudentsResponseSchema
 >;
-
-export const issuedCardResponseSchema = z.object({
-  card: libraryCardSummaryDtoSchema,
-  cardToken: z.string().min(1),
-});
-
-export type IssuedCardResponse = z.infer<typeof issuedCardResponseSchema>;
 
 export const revokeCardResponseSchema = z.object({
   /** How many `frb_card_` cards were cancelled. */

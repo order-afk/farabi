@@ -14,7 +14,6 @@ import {
   type MyLibraryCardResponse,
   type PaginatedStudentsResponse,
   type RevokeCardResponse,
-  type StudentCardsPdfRequest,
   type StudentDetailDto,
   type StudentImportCommitRequest,
   type StudentImportCommitResponse,
@@ -123,30 +122,6 @@ export function revokeStudentCard(
     "Öğrenci kütüphane kartı iptal edilemedi.",
     { method: "POST" },
   );
-}
-
-export async function downloadStudentCardsPdf(
-  input: StudentCardsPdfRequest = {},
-): Promise<DownloadedFile> {
-  const qs = input.gradeSection
-    ? toQueryString({ gradeSection: input.gradeSection })
-    : "";
-  const res = await authorizedFetch(`/api/v1/students/cards/pdf${qs}`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-  if (!res.ok) {
-    throw await extractError(
-      res,
-      "Öğrenci kütüphane kartı PDF dosyası oluşturulamadı.",
-    );
-  }
-  const blob = await res.blob();
-  const filename = parseContentDispositionFilename(
-    res.headers.get("content-disposition"),
-    "farabi-ogrenci-kartlari.pdf",
-  );
-  return { blob, filename };
 }
 
 export async function downloadStudentImportTemplate(): Promise<DownloadedFile> {

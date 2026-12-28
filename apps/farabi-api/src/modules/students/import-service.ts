@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { readSheet, type CellValue, type SheetData } from "read-excel-file/node";
 import writeXlsxFile, { type Row } from "write-excel-file/node";
 import {
@@ -26,7 +26,7 @@ import { AppError } from "../../errors";
 import { isPgConcurrencyConflict, writeAuditLog } from "../inventory-helpers";
 import { formatIsoDate } from "../labels/pdf-helpers";
 import { sanitizeExcelFormulaCell } from "../meb-transfer/service";
-import { generateStudentCardToken, type AuthContext } from "./service";
+import type { AuthContext } from "./service";
 
 function extractCellText(value: CellValue | null | undefined): string {
   if (value === null || value === undefined) {
@@ -301,6 +301,7 @@ export async function previewStudentImportWorkbook(
         grade: students.grade,
         section: students.section,
         isActive: students.isActive,
+        hasCardCode: sql<boolean>`${students.cardCodeHash} IS NOT NULL`,
       })
       .from(students)
       .where(
@@ -337,7 +338,7 @@ export async function previewStudentImportWorkbook(
         grade: row.grade,
         section: row.section,
         isActive: row.isActive,
-        hasActiveCard: activeCardStudentIds.has(row.id),
+        hasActiveCard: row.hasCardCode || activeCardStudentIds.has(row.id),
       });
     }
   }
@@ -510,7 +511,6 @@ export async function commitStudentImport(
       let updatedCount = 0;
       let unchangedCount = 0;
       let skippedCount = 0;
-      let cardsIssuedCount = 0;
 
       for (const row of input.rows) {
         if (processedNumbers.has(row.schoolNumber)) {
@@ -550,18 +550,6 @@ export async function commitStudentImport(
           }
 
           createdCount += 1;
-
-          if (input.issueCardsForNew) {
-            const rawCardToken = generateStudentCardToken();
-            await tx.insert(libraryCards).values({
-              schoolId,
-              studentId: inserted.id,
-              cardToken: rawCardToken,
-              status: "active",
-              issuedAt: now,
-            });
-            cardsIssuedCount += 1;
-          }
           continue;
         }
 
@@ -577,7 +565,7 @@ export async function commitStudentImport(
         }
 
         // Safe grade promotion: update identity/class fields only.
-        // Never touch isActive, active loans, or existing active library cards.
+        // Never touch isActive, active loans, or the student's card.
         await tx
           .update(students)
           .set({
@@ -603,9 +591,7 @@ export async function commitStudentImport(
           createdCount,
           updatedCount,
           unchangedCount,
-          cardsIssuedCount,
           skippedCount,
-          issueCardsForNew: input.issueCardsForNew,
         },
       });
 
@@ -614,7 +600,6 @@ export async function commitStudentImport(
         updatedCount,
         unchangedCount,
         skippedCount,
-        cardsIssuedCount,
       };
     });
   } catch (err) {

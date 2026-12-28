@@ -85,7 +85,7 @@ test.describe("FARABİ Student Library Card Workflow (PR 1) E2E", () => {
     );
 
     // 3. Issue & download A4 2x5 card PDF for the imported class (first issue, no reprint modal)
-    const classSelect = page.getByTestId("students-cards-pdf-class-select");
+    const classSelect = page.getByTestId("issue-cards-class-select");
     await expect(classSelect).toContainText(classSection);
     await classSelect.selectOption(classSection);
 

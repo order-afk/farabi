@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { PDFDocument } from "pdf-lib";
 import type pg from "pg";
 import { readSheet } from "read-excel-file/node";
 import writeXlsxFile, { type Row } from "write-excel-file/node";
@@ -24,6 +23,7 @@ import {
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
 import { loginStudentByCard } from "../auth/student-login.test-util";
+import { insertOlderCard } from "./older-card.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -63,7 +63,7 @@ async function buildXlsxBuffer(
   }).toBuffer();
 }
 
-describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (PostgreSQL 16)", () => {
+describe("Student Bulk Excel Import Integration (PostgreSQL 16)", () => {
   let app: FastifyInstance;
   let db: FarabiDatabase;
   let pool: pg.Pool;
@@ -256,13 +256,6 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
         },
       });
       expect(commit.statusCode).toBe(403);
-
-      const pdf = await app.inject({
-        method: "GET",
-        url: "/api/v1/students/cards/pdf?gradeSection=9/A",
-        headers: { authorization: `Bearer ${token}` },
-      });
-      expect(pdf.statusCode).toBe(403);
     }
   });
 
@@ -323,7 +316,7 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
     expect(found).toHaveLength(0);
   });
 
-  it("previews and commits new students with auto-issued cards, safely promotes existing students without rotating active card, and logs non-PII audit entry", async () => {
+  it("previews and commits new students without cards, safely promotes existing students without rotating active card, and logs non-PII audit entry", async () => {
     const existingNum = `IMP-EX-${suffix}`;
     const newNum1 = `IMP-N1-${suffix}`;
     const newNum2 = `IMP-N2-${suffix}`;
@@ -346,13 +339,10 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
     expect(createRes.statusCode).toBe(201);
     const existingStudentId = createRes.json<{ id: string }>().id;
 
-    const issueRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${existingStudentId}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenA}` },
+    const originalCardToken = await insertOlderCard(db, {
+      schoolId: schoolAId,
+      studentId: existingStudentId,
     });
-    expect(issueRes.statusCode).toBe(201);
-    const originalCardToken = issueRes.json<{ cardToken: string }>().cardToken;
 
     // 2. Preview Excel with: 1 grade promotion (9/A -> uniquePromoClass), 2 new, 1 duplicate in-file
     const buffer = await buildXlsxBuffer(STUDENT_IMPORT_HEADERS, [
@@ -393,13 +383,14 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
     expect(dupRow?.status).toBe("invalid");
     expect(dupRow?.messages.join(" ")).toContain("mükerrer");
 
-    // 3. Commit actionable rows with issueCardsForNew=true
+    expect(promotedRow?.messages.join(" ")).toContain("kartı korunacaktır");
+
+    // 3. Commit actionable rows
     const commitRes = await app.inject({
       method: "POST",
       url: "/api/v1/students/import/commit",
       headers: { authorization: `Bearer ${librarianTokenA}` },
       payload: {
-        issueCardsForNew: true,
         rows: preview.rows
           .filter((r) => r.status === "create" || r.status === "update")
           .map((r) => ({
@@ -414,23 +405,25 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
     const commitResult = commitRes.json<StudentImportCommitResponse>();
     expect(commitResult.createdCount).toBe(2);
     expect(commitResult.updatedCount).toBe(1);
-    expect(commitResult.cardsIssuedCount).toBe(2);
 
-    // 4. Verify promoted student kept active status AND exact original active card token
-    const [existingCardAfter] = await db
+    // 4. Verify promoted student kept the exact original card, and that new students got none
+    const cardsAfter = await db
       .select({
+        studentId: libraryCards.studentId,
         cardToken: libraryCards.cardToken,
         status: libraryCards.status,
       })
       .from(libraryCards)
+      .innerJoin(students, eq(students.id, libraryCards.studentId))
       .where(
         and(
-          eq(libraryCards.schoolId, schoolAId),
-          eq(libraryCards.studentId, existingStudentId),
-          eq(libraryCards.status, "active"),
+          eq(students.schoolId, schoolAId),
+          inArray(students.schoolNumber, [existingNum, newNum1, newNum2]),
         ),
       );
-    expect(existingCardAfter?.cardToken).toBe(originalCardToken);
+    expect(cardsAfter).toEqual([
+      { studentId: existingStudentId, cardToken: originalCardToken, status: "active" },
+    ]);
 
     // 5. Verify School B tenant isolation: School B has zero rows with existingNum
     const schoolBCheck = await app.inject({
@@ -464,29 +457,5 @@ describe("Student Bulk Excel Import & Class-Filtered Card PDF Integration (Postg
     expect(metaText).not.toContain("Mevcut");
     expect(metaText).toContain('"createdCount":2');
     expect(metaText).toContain('"updatedCount":1');
-    expect(metaText).toContain('"cardsIssuedCount":2');
-
-    // 7. Verify class-filtered bulk card PDF returns valid PDF for uniquePromoClass
-    const pdfRes = await app.inject({
-      method: "GET",
-      url: `/api/v1/students/cards/pdf?gradeSection=${encodeURIComponent(uniquePromoClass)}`,
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-    });
-    expect(pdfRes.statusCode).toBe(200);
-    expect(pdfRes.headers["content-type"]).toContain("application/pdf");
-    expect(pdfRes.rawPayload.subarray(0, 5).toString("utf8")).toBe("%PDF-");
-    const pdfDoc = await PDFDocument.load(pdfRes.rawPayload);
-    expect(pdfDoc.getPageCount()).toBe(1);
-
-    // 8. Verify nonexistent/empty class returns 400 with Turkish message
-    const emptyPdfRes = await app.inject({
-      method: "GET",
-      url: "/api/v1/students/cards/pdf?gradeSection=99/ZZ",
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-    });
-    expect(emptyPdfRes.statusCode).toBe(400);
-    expect(emptyPdfRes.json<{ error: { message: string } }>().error.message).toContain(
-      "aktif kütüphane kartı bulunamadı",
-    );
   });
 });

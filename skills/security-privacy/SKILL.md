@@ -30,5 +30,5 @@ This skill defines non-negotiable security and privacy controls for **FARABİ**.
 ## 4. Revocable Student Cards
 - **One valid card per student:** Printing, cancelling and deactivating all go through `endStudentCardsInTx()`, which ends the barcode, the login code, any `frb_card_` card and the student's sessions together. A lost card must stop working at the desk and at the login at once.
 - **Printed card:** a random barcode (`generateStudentCardBarcode()`) and a random 6-digit code. Store only the code's salted `scrypt` hash; show the code only on the PDF. Without `card_code_hash` the barcode is not valid either.
-- **Older `frb_card_` cards:** `card_token` is `crypto.randomBytes(24).toString('base64url')` with that prefix, and `library_cards.status` tells whether it is still valid.
+- **Older `frb_card_` cards:** made before v2.4.0 and no longer issued. The desk accepts them while `library_cards.status` is `active`; they have no login code.
 - Students sign in with school number and card code only. They have no password, so never offer to reset one.

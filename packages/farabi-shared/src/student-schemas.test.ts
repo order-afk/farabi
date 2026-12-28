@@ -4,10 +4,10 @@ import {
   createStudentSchema,
   joinFullName,
   maskCardToken,
+  issueStudentCardsPdfRequestSchema,
   myLibraryCardResponseSchema,
   revokeCardSchema,
   splitFullName,
-  studentCardsPdfRequestSchema,
   studentsListQuerySchema,
   updateStudentSchema,
 } from "./index";
@@ -103,29 +103,22 @@ describe("student-schemas", () => {
     expect(revokeCardSchema.safeParse({ reason: "x".repeat(201) }).success).toBe(false);
   });
 
-  it("enforces max 100 studentIds in studentCardsPdfRequestSchema", () => {
-    const validUuid = "11111111-1111-4111-8111-111111111111";
-    expect(
-      studentCardsPdfRequestSchema.parse({
-        studentIds: [validUuid],
-        grade: "9",
-        section: "A",
-      }),
-    ).toEqual({
-      studentIds: [validUuid],
-      grade: "9",
-      section: "A",
+  it("enforces max 100 studentIds in issueStudentCardsPdfRequestSchema", () => {
+    const request = (count: number) => ({
+      mode: "selected",
+      studentIds: Array.from(
+        { length: count },
+        () => "11111111-1111-4111-8111-111111111111",
+      ),
     });
-
-    const tooMany = Array.from(
-      { length: STUDENT_CARDS_PDF_MAX_CARDS + 1 },
-      () => validUuid,
-    );
     expect(
-      studentCardsPdfRequestSchema.safeParse({ studentIds: tooMany }).success,
-    ).toBe(false);
+      issueStudentCardsPdfRequestSchema.safeParse(request(STUDENT_CARDS_PDF_MAX_CARDS))
+        .success,
+    ).toBe(true);
     expect(
-      studentCardsPdfRequestSchema.safeParse({ studentIds: ["not-a-uuid"] }).success,
+      issueStudentCardsPdfRequestSchema.safeParse(
+        request(STUDENT_CARDS_PDF_MAX_CARDS + 1),
+      ).success,
     ).toBe(false);
   });
 

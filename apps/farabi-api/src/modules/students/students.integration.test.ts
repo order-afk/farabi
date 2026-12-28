@@ -1,11 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { PDFDocument } from "pdf-lib";
 import type pg from "pg";
 import {
   parseBarcode,
-  type IssuedCardResponse,
   type MyLibraryCardResponse,
   type PaginatedStudentsResponse,
   type StudentDetailDto,
@@ -31,6 +29,7 @@ import {
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
 import { loginStudentByCard } from "../auth/student-login.test-util";
+import { insertOlderCard } from "./older-card.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -362,24 +361,20 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
       0,
     );
 
-    // Issue Card #1 and checkout book so student has an active loan
-    const issueRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${created.id}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenA}` },
+    // Check out a book with an older card so the student has an active loan
+    const cardToken = await insertOlderCard(db, {
+      schoolId: schoolAId,
+      studentId: created.id,
     });
-    expect(issueRes.statusCode).toBe(201);
-    expect(issueRes.headers["cache-control"]).toBe("no-store");
-    const issued1 = issueRes.json<IssuedCardResponse>();
-    issuedRawTokens.push(issued1.cardToken);
-    expect(parseBarcode(issued1.cardToken).kind).toBe("STUDENT_CARD");
+    issuedRawTokens.push(cardToken);
+    expect(parseBarcode(cardToken).kind).toBe("STUDENT_CARD");
 
     const checkoutRes = await app.inject({
       method: "POST",
       url: "/api/v1/circulation/checkout",
       headers: { authorization: `Bearer ${librarianTokenA}` },
       payload: {
-        studentCardCode: issued1.cardToken,
+        studentCardCode: cardToken,
         assetNumber: testCopyAssetNumber,
       },
     });
@@ -405,11 +400,11 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     });
     expect(listWithCardRes.statusCode).toBe(200);
     const listWithCardText = listWithCardRes.body;
-    expect(listWithCardText).not.toContain(issued1.cardToken);
+    expect(listWithCardText).not.toContain(cardToken);
     const listedStudent =
       listWithCardRes.json<PaginatedStudentsResponse>().items[0]!;
     expect(listedStudent.activeCard?.maskedToken).toBe(
-      `••••${issued1.cardToken.slice(-4)}`,
+      `••••${cardToken.slice(-4)}`,
     );
     expect(listedStudent.activeLoanCount).toBe(1);
 
@@ -434,19 +429,20 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     expect(updated.section).toBe("B");
     expect(updated.isActive).toBe(false);
 
-    // Issuing a card for an inactive student -> 409 STUDENT_INACTIVE
+    // No card for an inactive student -> 404 NO_STUDENTS_FOUND
     const inactiveIssueRes = await app.inject({
       method: "POST",
-      url: `/api/v1/students/${created.id}/cards/issue`,
+      url: "/api/v1/students/cards/issue-pdf",
       headers: { authorization: `Bearer ${librarianTokenA}` },
+      payload: { mode: "selected", studentIds: [created.id] },
     });
-    expect(inactiveIssueRes.statusCode).toBe(409);
+    expect(inactiveIssueRes.statusCode).toBe(404);
     expect(
       inactiveIssueRes.json<{ error: { code: string } }>().error.code,
-    ).toBe("STUDENT_INACTIVE");
+    ).toBe("NO_STUDENTS_FOUND");
   });
 
-  it("atomically rotates cards, handles concurrent issuance safely, and enforces immediate revocation", async () => {
+  it("cancels an older card at once and masks its token in the profile", async () => {
     const createRes = await app.inject({
       method: "POST",
       url: "/api/v1/students",
@@ -462,95 +458,20 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     const student = createRes.json<StudentDetailDto>();
     createdStudentIdsA.push(student.id);
 
-    // Issue Card #1 -> works on /barcode/lookup
-    const issue1Res = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${student.id}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenA}` },
+    const cardToken = await insertOlderCard(db, {
+      schoolId: schoolAId,
+      studentId: student.id,
     });
-    expect(issue1Res.statusCode).toBe(201);
-    const card1 = issue1Res.json<IssuedCardResponse>();
-    issuedRawTokens.push(card1.cardToken);
+    issuedRawTokens.push(cardToken);
 
-    const lookup1Res = await app.inject({
+    const lookupRes = await app.inject({
       method: "POST",
       url: "/api/v1/barcode/lookup",
-      payload: { code: card1.cardToken },
+      payload: { code: cardToken },
       headers: { authorization: `Bearer ${librarianTokenA}` },
     });
-    expect(lookup1Res.statusCode).toBe(200);
-    expect(lookup1Res.json<{ kind: string }>().kind).toBe("STUDENT_CARD");
-
-    // Issue Card #2 -> atomically revokes Card #1
-    const issue2Res = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${student.id}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-    });
-    expect(issue2Res.statusCode).toBe(201);
-    const card2 = issue2Res.json<IssuedCardResponse>();
-    issuedRawTokens.push(card2.cardToken);
-    expect(card2.cardToken).not.toBe(card1.cardToken);
-
-    // Card #1 must immediately fail with 403 CARD_REVOKED
-    const lookup1RevokedRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/barcode/lookup",
-      payload: { code: card1.cardToken },
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-    });
-    expect(lookup1RevokedRes.statusCode).toBe(403);
-    expect(
-      lookup1RevokedRes.json<{ error: { code: string } }>().error.code,
-    ).toBe("CARD_REVOKED");
-
-    // Card #2 succeeds
-    const lookup2Res = await app.inject({
-      method: "POST",
-      url: "/api/v1/barcode/lookup",
-      payload: { code: card2.cardToken },
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-    });
-    expect(lookup2Res.statusCode).toBe(200);
-
-    // Concurrent issuance via Promise.all must leave strictly 1 active card
-    const concurrentResults = await Promise.all([
-      app.inject({
-        method: "POST",
-        url: `/api/v1/students/${student.id}/cards/issue`,
-        headers: { authorization: `Bearer ${librarianTokenA}` },
-      }),
-      app.inject({
-        method: "POST",
-        url: `/api/v1/students/${student.id}/cards/issue`,
-        headers: { authorization: `Bearer ${librarianTokenA}` },
-      }),
-      app.inject({
-        method: "POST",
-        url: `/api/v1/students/${student.id}/cards/issue`,
-        headers: { authorization: `Bearer ${librarianTokenA}` },
-      }),
-    ]);
-    for (const res of concurrentResults) {
-      expect(res.statusCode).toBe(201);
-      issuedRawTokens.push(res.json<IssuedCardResponse>().cardToken);
-    }
-
-    const activeCardsInDb = await db
-      .select({
-        id: libraryCards.id,
-        cardToken: libraryCards.cardToken,
-      })
-      .from(libraryCards)
-      .where(
-        and(
-          eq(libraryCards.schoolId, schoolAId),
-          eq(libraryCards.studentId, student.id),
-          eq(libraryCards.status, "active"),
-        ),
-      );
-    expect(activeCardsInDb).toHaveLength(1);
-    const winningCard = activeCardsInDb[0]!;
+    expect(lookupRes.statusCode).toBe(200);
+    expect(lookupRes.json<{ kind: string }>().kind).toBe("STUDENT_CARD");
 
     // Explicit revoke -> 200, immediate 403 CARD_REVOKED on barcode lookup
     const revokeRes = await app.inject({
@@ -564,7 +485,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     const lookupRevokedRes = await app.inject({
       method: "POST",
       url: "/api/v1/barcode/lookup",
-      payload: { code: winningCard.cardToken },
+      payload: { code: cardToken },
       headers: { authorization: `Bearer ${librarianTokenA}` },
     });
     expect(lookupRevokedRes.statusCode).toBe(403);
@@ -592,7 +513,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     expect(profileRes.statusCode).toBe(200);
     const profile = profileRes.json<StudentProfileResponse>();
     expect(profile.activeCard).toBeNull();
-    expect(profile.cards.length).toBeGreaterThanOrEqual(5);
+    expect(profile.cards).toHaveLength(1);
     for (const token of issuedRawTokens) {
       expect(profileRes.body).not.toContain(token);
     }
@@ -663,14 +584,11 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
         .returning({ id: students.id });
       regStudentId = regStudent!.id;
 
-      const issueRes = await app.inject({
-        method: "POST",
-        url: `/api/v1/students/${regStudentId}/cards/issue`,
-        headers: { authorization: `Bearer ${librarianTokenA}` },
+      const cardToken = await insertOlderCard(db, {
+        schoolId: schoolAId,
+        studentId: regStudentId,
       });
-      expect(issueRes.statusCode).toBe(201);
-      const issued = issueRes.json<IssuedCardResponse>();
-      issuedRawTokens.push(issued.cardToken);
+      issuedRawTokens.push(cardToken);
 
       const regStudentToken = (
         await loginStudentByCard(app, db, { studentId: regStudentId })
@@ -690,7 +608,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
       const lookupRes = await app.inject({
         method: "POST",
         url: "/api/v1/barcode/lookup",
-        payload: { code: issued.cardToken },
+        payload: { code: cardToken },
         headers: { authorization: `Bearer ${librarianTokenA}` },
       });
       expect(lookupRes.statusCode).toBe(403);
@@ -705,7 +623,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
         headers: { authorization: `Bearer ${regStudentToken}` },
       });
       expect(selfCardRes.statusCode).toBe(401);
-      expect(selfCardRes.body).not.toContain(issued.cardToken);
+      expect(selfCardRes.body).not.toContain(cardToken);
     } finally {
       if (regStudentId) {
         await db
@@ -721,7 +639,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     }
   });
 
-  it("generates printable A4 student card PDF with Turkish UTF-8 glyphs and enforces tenant isolation", async () => {
+  it("keeps the students and cards of another school out of reach", async () => {
     const createRes = await app.inject({
       method: "POST",
       url: "/api/v1/students",
@@ -737,31 +655,7 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     const studentA = createRes.json<StudentDetailDto>();
     createdStudentIdsA.push(studentA.id);
 
-    const issueRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${studentA.id}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-    });
-    expect(issueRes.statusCode).toBe(201);
-    issuedRawTokens.push(issueRes.json<IssuedCardResponse>().cardToken);
-
-    const pdfRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/students/cards/pdf",
-      headers: { authorization: `Bearer ${librarianTokenA}` },
-      payload: { studentIds: [studentA.id] },
-    });
-    expect(pdfRes.statusCode).toBe(200);
-    expect(pdfRes.headers["content-type"]).toBe("application/pdf");
-    expect(String(pdfRes.headers["content-disposition"])).toMatch(
-      /farabi-ogrenci-kartlari-\d{4}-\d{2}-\d{2}\.pdf/,
-    );
-    expect(pdfRes.rawPayload.subarray(0, 5).toString("ascii")).toBe("%PDF-");
-
-    const loadedPdf = await PDFDocument.load(pdfRes.rawPayload);
-    expect(loadedPdf.getPageCount()).toBe(1);
-
-    // School B creates a student + card; School A cannot generate PDF for School B's studentId
+    // School B creates a student; School A cannot print a card for them
     const createBRes = await app.inject({
       method: "POST",
       url: "/api/v1/students",
@@ -777,18 +671,11 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     const studentB = createBRes.json<StudentDetailDto>();
     createdStudentIdsB.push(studentB.id);
 
-    const issueBRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${studentB.id}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenB}` },
-    });
-    expect(issueBRes.statusCode).toBe(201);
-
     const crossPdfRes = await app.inject({
       method: "POST",
-      url: "/api/v1/students/cards/pdf",
+      url: "/api/v1/students/cards/issue-pdf",
       headers: { authorization: `Bearer ${librarianTokenA}` },
-      payload: { studentIds: [studentB.id] },
+      payload: { mode: "selected", studentIds: [studentB.id] },
     });
     expect(crossPdfRes.statusCode).toBe(404);
 
@@ -807,13 +694,6 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
       payload: { grade: "9" },
     });
     expect(crossPatchRes.statusCode).toBe(404);
-
-    const crossIssueRes = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${studentA.id}/cards/issue`,
-      headers: { authorization: `Bearer ${librarianTokenB}` },
-    });
-    expect(crossIssueRes.statusCode).toBe(404);
 
     const crossRevokeRes = await app.inject({
       method: "POST",
@@ -847,12 +727,15 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
         url: `/api/v1/students/${targetId}`,
         payload: { grade: "10" },
       },
-      { method: "POST", url: `/api/v1/students/${targetId}/cards/issue` },
       {
         method: "POST",
         url: `/api/v1/students/${targetId}/cards/revoke`,
       },
-      { method: "POST", url: "/api/v1/students/cards/pdf", payload: {} },
+      {
+        method: "POST",
+        url: "/api/v1/students/cards/issue-pdf",
+        payload: { mode: "unissued" },
+      },
     ];
 
     for (const token of [assistantTokenA, studentTokenA, teacherTokenA]) {

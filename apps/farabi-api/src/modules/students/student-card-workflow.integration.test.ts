@@ -356,7 +356,6 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       url: "/api/v1/students/import/commit",
       headers: { authorization: `Bearer ${librarianTokenA}` },
       payload: {
-        issueCardsForNew: false,
         rows: prev1.rows.map((r) => ({
           schoolNumber: r.schoolNumber,
           firstName: r.firstName,

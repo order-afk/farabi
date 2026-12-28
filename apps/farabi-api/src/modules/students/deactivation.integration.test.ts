@@ -30,6 +30,7 @@ import {
   loginStudentByCard,
   TEST_STUDENT_CARD_CODE,
 } from "../auth/student-login.test-util";
+import { insertOlderCard } from "./older-card.test-util";
 
 const PASSWORD = "FarabiDeactivate2026!";
 
@@ -294,12 +295,7 @@ describe("Student deactivation (PostgreSQL 16)", () => {
 
   it("answers 401 to the student's access token, refresh token and new logins, and revokes the card", async () => {
     const student = await createStudent();
-    const issued = await staffRequest(
-      "POST",
-      `/api/v1/students/${student.id}/cards/issue`,
-      {},
-    );
-    expect(issued.statusCode).toBe(201);
+    await insertOlderCard(db, { schoolId, studentId: student.id });
     const session = await loginStudentByCard(app, db, {
       schoolId,
       studentId: student.id,
@@ -523,7 +519,7 @@ describe("Student deactivation (PostgreSQL 16)", () => {
 
   it("refuses, changing nothing, when the student record is linked to a staff account", async () => {
     const student = await createStudent({ role: "school_admin" });
-    await staffRequest("POST", `/api/v1/students/${student.id}/cards/issue`, {});
+    await insertOlderCard(db, { schoolId, studentId: student.id });
 
     const res = await setActive(student, false);
     expect(res.statusCode).toBe(409);

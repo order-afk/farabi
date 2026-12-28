@@ -38,8 +38,8 @@ async function buildStudentImportXlsx(
   return writeXlsxFile(rows, { sheet: "Öğrenci Listesi" }).toBuffer();
 }
 
-test.describe("FARABİ Bulk Student Excel Import & Class Card PDF E2E", () => {
-  test("librarian downloads template, rejects extra-column file, imports students via preview→commit, and downloads class-filtered card PDF", async ({
+test.describe("FARABİ Bulk Student Excel Import E2E", () => {
+  test("librarian downloads template, rejects extra-column file, and imports students via preview→commit without making cards", async ({
     page,
   }) => {
     const runId = String(Date.now()).slice(-6);
@@ -78,7 +78,7 @@ test.describe("FARABİ Bulk Student Excel Import & Class Card PDF E2E", () => {
     await page.getByTestId("student-import-preview-btn").click();
     await expect(page.getByTestId("student-import-error")).toContainText("KVKK");
 
-    // 4. Upload valid 4-column .xlsx, preview, and commit with auto card issuance
+    // 4. Upload valid 4-column .xlsx, preview, and commit
     const validBuffer = await buildStudentImportXlsx(
       ["Okul No", "Ad", "Soyad", "Sınıf / Şube"],
       [[schoolNo, "Örnek", "Öğrenci", classSection]],
@@ -100,17 +100,16 @@ test.describe("FARABİ Bulk Student Excel Import & Class Card PDF E2E", () => {
       "1 yeni eklendi",
     );
     await expect(page.getByTestId("students-status")).toContainText(
-      "1 yeni kart oluşturuldu",
+      "Kartsızlara Kart Bas",
     );
 
-    // 5. Select imported class/section and download bulk A4 2×4 card PDF
-    const classSelect = page.getByTestId("students-cards-pdf-class-select");
-    await expect(classSelect).toContainText(classSection);
-    await classSelect.selectOption(classSection);
-
-    const pdfDownloadPromise = page.waitForEvent("download");
-    await page.getByTestId("students-cards-pdf-btn").click();
-    const pdfDownload = await pdfDownloadPromise;
-    expect(pdfDownload.suggestedFilename()).toMatch(/\.pdf$/i);
+    // 5. The new student has no card until one is printed (see student-cards-workflow.spec.ts)
+    await page.getByTestId("students-search").fill(schoolNo);
+    await page.getByTestId("students-search").press("Enter");
+    const studentRow = page
+      .getByTestId("students-table")
+      .locator("tbody tr", { hasText: schoolNo });
+    await expect(studentRow).toContainText("Kart Yok / İptal");
+    await expect(studentRow.getByTestId("issue-card-btn")).toHaveText("Kart Bas");
   });
 });

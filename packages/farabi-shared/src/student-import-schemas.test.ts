@@ -6,7 +6,6 @@ import {
   normalizeStudentImportHeader,
   parseGradeSection,
   resolveStudentImportColumnKey,
-  studentImportCommitRequestSchema,
   studentImportRowSchema,
   validateStudentImportHeaders,
 } from "./student-import-schemas";
@@ -247,20 +246,6 @@ describe("student-import-schemas", () => {
         gradeSection: "9/A",
       });
       expect(parsed.success).toBe(false);
-    });
-
-    it("defaults issueCardsForNew to true in commit request schema", () => {
-      const parsed = studentImportCommitRequestSchema.parse({
-        rows: [
-          {
-            schoolNumber: "1001",
-            firstName: "Örnek",
-            lastName: "Öğrenci",
-            gradeSection: "9/A",
-          },
-        ],
-      });
-      expect(parsed.issueCardsForNew).toBe(true);
     });
   });
 });

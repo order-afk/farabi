@@ -17,7 +17,7 @@ Printed library cards with a login code, a read-only student portal, e-Okul stud
 
 - Librarians and administrators print student library cards in "Öğrenciler": for all students without one ("Kartsızlara Kart Bas"), for a class or a selection, or again for one student ("Kartı Yenile & Bas"). The A4 PDF has ten cards per page, each with name, class, a random Code 128 barcode (`STD` and twelve digits) and a new 6-digit card code. The server keeps only a salted hash of the code, so it cannot be shown again. Printing a card again asks first. One PDF holds up to 100 cards; with more students waiting, "Kartsızlara Kart Bas" prints the next 100 each time. In the API: `POST /api/v1/students/cards/issue-pdf`.
 - The circulation desk and the barcode lookup recognise the barcode on these cards.
-- Student lists from e-Okul can be imported as they are: "Öğrenci No" or "Okul No", the name in one column or two, class and section in one column or two. Students that exist keep their card, code and loans. Files with any other column, such as "T.C. Kimlik No", are still refused.
+- Student lists from e-Okul can be imported as they are: "Öğrenci No" or "Okul No", the name in one column or two, class and section in one column or two. Students that exist keep their card, code and loans; new ones get their card from "Kartsızlara Kart Bas". Files with any other column, such as "T.C. Kimlik No", are still refused.
 - A whole grade or a single section can be deactivated at once, for example after graduation. It is refused while one of the students has an open loan (`409 STUDENT_HAS_ACTIVE_LOANS`); the loan history stays. In the API: `POST /api/v1/students/bulk-deactivate`.
 - Long lists have buttons for the first and last page and a field to jump to a page. The title search of the kiosk now has pages too; in the API, `GET /api/v1/kiosk/:schoolCode/search` takes `page` and answers with `page`, `limit` and `totalPages`.
 - "Veri Aktarımı" has a second import type, "Yalnızca mevcut eserleri güncelle (yeni nüsha ekleme)": it fills in the missing ISBN, publisher and year of the school's titles from a MEB Excel file and adds neither copies nor titles. The preview lists the rows for which the school has no title. In the API: `mode: "update_metadata_only"` in `POST /api/v1/meb/import/commit` and `?mode=` in `POST /api/v1/meb/import/preview`; without it, imports add copies as before.
@@ -31,13 +31,14 @@ Printed library cards with a login code, a read-only student portal, e-Okul stud
 - Missing covers are found faster: the server looks for up to three books at once (`COVER_BACKFILL_CONCURRENCY`, 5 at most) and starts one per second, the most that Open Library allows, instead of one after the other with a two-second break. "Eksik Kapakları İnternetten Tamamla" begins with the books that have an ISBN. When a source refuses or does not answer, the server waits and then tries one book at a time until it does.
 - The server also looks for the covers of titles the school already has, as soon as an import or an edit saves their ISBN. So far it did so by itself only for new titles and changed ISBNs. Covers that staff uploaded or removed still never change.
 
-- A student has at most one valid card. "Kartı İptal Et", a new card and deactivating the student end the old barcode, the old login code and the open sessions together. Library cards printed before this version keep working at the desk until the student gets a new card or the card is cancelled; they have no login code.
+- A student has at most one valid card. "Kartı İptal Et", a new card and deactivating the student end the old barcode, the old login code and the open sessions together. Library cards printed before this version keep working at the desk until the student gets a new card or the card is cancelled. "Öğrenciler" shows them as "Eski Kart · Giriş kodu yok".
 - The button next to a student, "Kart Bas" or "Kartı Yenile & Bas", prints the new card. It replaces "Kart Üret / Yenile".
 - **Breaking (API):** `POST /api/v1/students/:id/cards/revoke` cancels a student's card, whichever kind it is, and answers `{ revokedCardsCount, cardCodeRevoked }`. It replaces `POST /api/v1/students/:id/cards/:cardId/revoke`.
 
 ### Removed
 
 - **Breaking (API):** "Parola Sıfırla" for students and `POST /api/v1/students/:id/reset-password`, since students no longer have a password. Teachers' passwords can still be reset.
+- The older kind of card, which has no login code, is no longer made. "Seçili / Sınıf Kart PDF İndir" and the option of the student import to create cards are gone. **Breaking (API):** so are `GET` and `POST /api/v1/students/cards/pdf`, `POST /api/v1/students/:id/cards/issue`, and `issueCardsForNew` and `cardsIssuedCount` in `POST /api/v1/students/import/commit`.
 - The setting for the students' reading feed in "Ayarlar & Yedek".
 
 ### Security
