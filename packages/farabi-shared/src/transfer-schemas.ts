@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isValidAssetCode, parseBarcode } from "./barcode";
 
+const MIN_PUBLICATION_YEAR = 1450;
 const MAX_PUBLICATION_YEAR = new Date().getFullYear() + 1;
 
 export const MEB_TRANSFER_HEADERS = [
@@ -14,15 +15,32 @@ export const MEB_TRANSFER_HEADERS = [
 
 export type MebTransferHeader = (typeof MEB_TRANSFER_HEADERS)[number];
 
-export type MebColumnKey =
-  | "assetNumber"
-  | "isbn"
-  | "title"
-  | "author"
-  | "publisher"
-  | "publicationYear";
+const MEB_COLUMN_KEYS = [
+  "assetNumber",
+  "isbn",
+  "title",
+  "author",
+  "publisher",
+  "publicationYear",
+  "copyCount",
+] as const;
 
+export type MebColumnKey = (typeof MEB_COLUMN_KEYS)[number];
+
+export const MEB_COLUMN_LABELS_TR: Record<MebColumnKey, string> = {
+  assetNumber: "Demirbaş No",
+  isbn: "ISBN",
+  title: "Eser Adı",
+  author: "Yazar",
+  publisher: "Yayınevi",
+  publicationYear: "Yayın Yılı",
+  copyCount: "Kitap Sayısı",
+};
+
+/** For the rows of a file, and for the copies that one import adds. */
 export const MEB_IMPORT_MAX_ROWS = 2000;
+/** Above this, it is more likely the total at the end of a list than a book. */
+export const MEB_IMPORT_MAX_COPIES_PER_ROW = 100;
 export const MEB_IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const LABEL_PDF_MAX_COPIES = 200;
 
@@ -81,17 +99,40 @@ const MEB_HEADER_ALIAS_MAP: Readonly<Record<string, MebColumnKey>> = {
   "isbn no": "isbn",
   "eser adi": "title",
   eser: "title",
+  "eserin adi": "title",
   "kitap adi": "title",
+  "kitabin adi": "title",
+  "kitap ismi": "title",
+  "kitabin ismi": "title",
   baslik: "title",
   yazar: "author",
+  yazari: "author",
   "yazar adi": "author",
+  "yazar adi soyadi": "author",
+  "yazarin adi": "author",
+  "yazarin adi soyadi": "author",
+  "kitabin yazari": "author",
   yazarlar: "author",
   yayinevi: "publisher",
   "yayin evi": "publisher",
   yayinci: "publisher",
+  basimevi: "publisher",
+  "basim evi": "publisher",
   "yayin yili": "publicationYear",
+  "yayin tarihi": "publicationYear",
   "basim yili": "publicationYear",
+  "basim tarihi": "publicationYear",
+  "baski yili": "publicationYear",
+  "baski tarihi": "publicationYear",
   yil: "publicationYear",
+  // Never "basım sayısı" or "baskı sayısı": those are the edition.
+  "kitap sayisi": "copyCount",
+  "kitabin sayisi": "copyCount",
+  "kitap adedi": "copyCount",
+  "nusha sayisi": "copyCount",
+  adet: "copyCount",
+  adedi: "copyCount",
+  miktar: "copyCount",
 };
 
 /**
@@ -100,6 +141,27 @@ const MEB_HEADER_ALIAS_MAP: Readonly<Record<string, MebColumnKey>> = {
 export function resolveMebColumnKey(raw: string): MebColumnKey | null {
   const normalized = normalizeMebHeader(raw);
   return MEB_HEADER_ALIAS_MAP[normalized] ?? null;
+}
+
+/**
+ * The year in a cell such as "2005" or "15.03.2005". Undefined when there is none, or more than one
+ * that it could be.
+ */
+export function parsePublicationYear(text: string): number | undefined {
+  const years = new Set(
+    (text.match(/(?<!\d)\d{4}(?!\d)/g) ?? [])
+      .map(Number)
+      .filter((year) => year >= MIN_PUBLICATION_YEAR && year <= MAX_PUBLICATION_YEAR),
+  );
+  const [year] = years;
+  return years.size === 1 ? year : undefined;
+}
+
+/** The number in a cell such as "3" or "3 adet", or null when it is no sensible number of copies. */
+export function parseCopyCount(text: string): number | null {
+  const digits = /^(\d{1,4}) ?(?:adet|tane)?$/i.exec(text.trim())?.[1];
+  const count = Number(digits);
+  return digits && count >= 1 && count <= MEB_IMPORT_MAX_COPIES_PER_ROW ? count : null;
 }
 
 function preprocessOptionalTrimmed(value: unknown): unknown {
@@ -129,6 +191,8 @@ function preprocessOptionalYear(value: unknown): unknown {
   }
   return Number.NaN;
 }
+
+const COPY_COUNT_MESSAGE = `Kitap sayısı 1 ile ${MEB_IMPORT_MAX_COPIES_PER_ROW} arasında bir tam sayı olmalıdır.`;
 
 export const mebNormalizedRowSchema = z.object({
   assetNumber: z.preprocess(
@@ -171,11 +235,13 @@ export const mebNormalizedRowSchema = z.object({
     .trim()
     .min(1, "Eser adı boş olamaz.")
     .max(300, "Eser adı en fazla 300 karakter olabilir."),
-  author: z
-    .string({ error: "Yazar alanı zorunludur." })
-    .trim()
-    .min(1, "Yazar alanı boş olamaz.")
-    .max(200, "Yazar alanı en fazla 200 karakter olabilir."),
+  author: z.preprocess(
+    preprocessOptionalTrimmed,
+    z
+      .string({ error: "Yazar alanı metin olmalıdır." })
+      .max(200, "Yazar alanı en fazla 200 karakter olabilir.")
+      .optional(),
+  ),
   publisher: z.preprocess(
     preprocessOptionalTrimmed,
     z
@@ -188,13 +254,26 @@ export const mebNormalizedRowSchema = z.object({
     z
       .number({ error: "Yayın yılı geçerli bir tam sayı olmalıdır." })
       .int("Yayın yılı tam sayı olmalıdır.")
-      .min(1450, "Yayın yılı 1450 veya sonrasında olmalıdır.")
+      .min(
+        MIN_PUBLICATION_YEAR,
+        `Yayın yılı ${MIN_PUBLICATION_YEAR} veya sonrasında olmalıdır.`,
+      )
       .max(
         MAX_PUBLICATION_YEAR,
         `Yayın yılı en fazla ${MAX_PUBLICATION_YEAR} olabilir.`,
       )
       .optional(),
   ),
+  copyCount: z
+    .number({ error: COPY_COUNT_MESSAGE })
+    .int(COPY_COUNT_MESSAGE)
+    .min(1, COPY_COUNT_MESSAGE)
+    .max(MEB_IMPORT_MAX_COPIES_PER_ROW, COPY_COUNT_MESSAGE)
+    .default(1),
+}).refine((row) => !row.assetNumber || row.copyCount === 1, {
+  path: ["copyCount"],
+  message:
+    "Demirbaş numarası yazılı satırda kitap sayısı 1 olmalıdır; aynı numara birden çok nüshaya verilemez.",
 });
 
 export type MebNormalizedRow = z.infer<typeof mebNormalizedRowSchema>;
@@ -218,7 +297,11 @@ export const mebImportPreviewRowSchema = z.object({
   author: z.string(),
   publisher: z.string().nullable(),
   publicationYear: z.number().int().nullable(),
+  /** How many copies the row adds. */
+  copyCount: z.number().int().min(1).default(1),
   messages: z.array(z.string()),
+  /** The row is imported, but something in it is missing or was not understood. */
+  isIncomplete: z.boolean().optional(),
   isDuplicateAsset: z.boolean().optional(),
   /** The school already has this title. */
   matchesExistingTitle: z.boolean().optional(),
@@ -232,6 +315,12 @@ export const mebImportPreviewResponseSchema = z.object({
   warningRows: z.number().int().min(0),
   errorRows: z.number().int().min(0),
   truncated: z.boolean().default(false),
+  /** The headings of the file, and what each was taken for. */
+  columns: z
+    .array(z.object({ header: z.string(), key: z.enum(MEB_COLUMN_KEYS).nullable() }))
+    .default([]),
+  incompleteRows: z.number().int().min(0).default(0),
+  copiesToAdd: z.number().int().min(0).default(0),
   /** Rows without an asset number that would add one more copy to a title the school has. */
   existingTitleBlankAssetRows: z.number().int().min(0).default(0),
   rows: z.array(mebImportPreviewRowSchema).max(MEB_IMPORT_MAX_ROWS),
@@ -240,6 +329,12 @@ export const mebImportPreviewResponseSchema = z.object({
 export type MebImportPreviewResponse = z.infer<
   typeof mebImportPreviewResponseSchema
 >;
+
+export const tooManyCopiesMessage = (copies: number) =>
+  `Listede toplam ${copies} nüsha var; tek seferde en fazla ${MEB_IMPORT_MAX_ROWS} nüsha eklenebilir. Listeyi bölüp ayrı ayrı yükleyin.`;
+
+const countCopies = (rows: ReadonlyArray<{ copyCount: number }>) =>
+  rows.reduce((sum, row) => sum + row.copyCount, 0);
 
 export const mebImportCommitRequestSchema = z.object({
   unitId: z
@@ -251,7 +346,10 @@ export const mebImportCommitRequestSchema = z.object({
     .max(
       MEB_IMPORT_MAX_ROWS,
       `Tek seferde en fazla ${MEB_IMPORT_MAX_ROWS} satır içe aktarılabilir.`,
-    ),
+    )
+    .refine((rows) => countCopies(rows) <= MEB_IMPORT_MAX_ROWS, {
+      error: (issue) => tooManyCopiesMessage(countCopies(issue.input as MebNormalizedRow[])),
+    }),
   skipDuplicates: z.boolean().default(true),
   mode: mebImportModeSchema,
 });

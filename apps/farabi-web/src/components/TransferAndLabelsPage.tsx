@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   LABEL_PDF_LAYOUTS,
   LABEL_PDF_LAYOUT_LABELS_TR,
+  MEB_COLUMN_LABELS_TR,
   type LabelPdfLayout,
   type LibraryUnitDto,
   type MebImportCommitResponse,
   type MebImportMode,
   type MebImportPreviewResponse,
+  type MebImportPreviewRow,
 } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
 import { listUnits } from "../lib/inventory-client";
@@ -24,14 +26,21 @@ const IMPORT_MODES: ReadonlyArray<{ value: MebImportMode; label: string; hint: s
   {
     value: "add_copies",
     label: "Yeni nüsha ekle",
-    hint: "Her satır için kütüphaneye bir nüsha eklenir.",
+    hint: "Her satır için bir nüsha eklenir; listede kitap sayısı sütunu varsa o kadar.",
   },
   {
     value: "update_metadata_only",
     label: "Yalnızca mevcut eserleri güncelle (yeni nüsha ekleme)",
-    hint: "Kayıtlı eserlerin eksik ISBN, yayınevi ve yayın yılı tamamlanır. Aynı listeyi ISBN'leriyle yeniden yüklüyorsanız bunu seçin.",
+    hint: "Kayıtlı eserlerin eksik ISBN, yazar, yayınevi ve yayın yılı tamamlanır. Aynı listeyi düzelterek yeniden yüklüyorsanız bunu seçin.",
   },
 ];
+
+/** Rows that somebody should look at come first: a long list is only shown in part. */
+function attentionRank(row: MebImportPreviewRow): number {
+  if (row.status === "error") return 0;
+  if (row.isIncomplete) return 1;
+  return row.status === "warning" ? 2 : 3;
+}
 
 export default function TransferAndLabelsPage() {
   const [units, setUnits] = useState<LibraryUnitDto[]>([]);
@@ -136,9 +145,10 @@ export default function TransferAndLabelsPage() {
         assetNumber: r.assetNumber ?? undefined,
         isbn: r.isbn ?? undefined,
         title: r.title,
-        author: r.author,
+        author: r.author || undefined,
         publisher: r.publisher ?? undefined,
         publicationYear: r.publicationYear ?? undefined,
+        copyCount: r.copyCount,
       }));
 
     if (validRows.length === 0) {
@@ -203,7 +213,9 @@ export default function TransferAndLabelsPage() {
   };
 
   const visiblePreviewRows = preview
-    ? preview.rows.slice(0, PREVIEW_DISPLAY_LIMIT)
+    ? [...preview.rows]
+        .sort((a, b) => attentionRank(a) - attentionRank(b))
+        .slice(0, PREVIEW_DISPLAY_LIMIT)
     : [];
 
   return (
@@ -239,7 +251,9 @@ export default function TransferAndLabelsPage() {
             Beklenen başlıklar: <strong>Demirbaş No</strong>,{" "}
             <strong>ISBN</strong>, <strong>Eser Adı</strong>,{" "}
             <strong>Yazar</strong>, <strong>Yayınevi</strong>,{" "}
-            <strong>Yayın Yılı</strong> (en fazla 5 MB, 2.000 satır).
+            <strong>Yayın Yılı</strong> (en fazla 5 MB, 2.000 satır). Okulun kendi
+            listesi de olur: “Kitabın Adı”, “Yazarı”, “Basım Tarihi”, “Kitabın
+            Sayısı” gibi başlıklar tanınır; eser adı ve yazar sütunu yeterlidir.
           </p>
         </div>
 
@@ -337,7 +351,9 @@ export default function TransferAndLabelsPage() {
                 ? "Aktarılıyor..."
                 : updatesOnly
                   ? `Mevcut Eserleri Güncelle (${preview.validRows})`
-                  : `Geçerli Satırları İçe Aktar (${preview.validRows})`}
+                  : preview.copiesToAdd === preview.validRows
+                    ? `Geçerli Satırları İçe Aktar (${preview.validRows})`
+                    : `Geçerli Satırları İçe Aktar (${preview.validRows} satır, ${preview.copiesToAdd} nüsha)`}
             </button>
           )}
         </div>
@@ -403,6 +419,19 @@ export default function TransferAndLabelsPage() {
               >
                 {updatesOnly ? "Eşleşen" : "Geçerli"}: {preview.validRows}
               </span>
+              {preview.incompleteRows > 0 && (
+                <span
+                  className="rounded border px-2.5 py-1"
+                  style={{
+                    backgroundColor: "var(--farabi-gold-soft)",
+                    borderColor: "var(--farabi-gold)",
+                    color: "var(--farabi-gold-text)",
+                  }}
+                  data-testid="meb-incomplete-count"
+                >
+                  Eksik bilgili: {preview.incompleteRows}
+                </span>
+              )}
               <span
                 className="rounded border px-2.5 py-1"
                 style={{
@@ -427,6 +456,39 @@ export default function TransferAndLabelsPage() {
               </span>
             </div>
 
+            <p
+              className="text-xs"
+              style={{ color: "var(--farabi-text-muted)" }}
+              data-testid="meb-columns"
+            >
+              Tanınan sütunlar:{" "}
+              {preview.columns
+                .flatMap(({ header, key }) =>
+                  key ? [`${header} → ${MEB_COLUMN_LABELS_TR[key]}`] : [],
+                )
+                .join(", ")}
+              .
+              {preview.columns.some(({ key }) => key === null) && (
+                <>
+                  {" "}
+                  Kullanılmayan sütunlar:{" "}
+                  {preview.columns
+                    .flatMap(({ header, key }) => (key ? [] : [header]))
+                    .join(", ")}
+                  .
+                </>
+              )}
+            </p>
+
+            {!updatesOnly && preview.errorRows + preview.incompleteRows > 0 && (
+              <p className="text-sm" data-testid="meb-attention-note">
+                Dikkat isteyen satırlar en üstte. <strong>Hatalı</strong> satırlar
+                aktarılmaz. <strong>Eksik bilgili</strong> satırlar aktarılır;
+                listeyi sonradan düzeltip “Yalnızca mevcut eserleri güncelle”
+                seçeneğiyle yeniden yüklerseniz eksikler tamamlanır.
+              </p>
+            )}
+
             {preview.existingTitleBlankAssetRows > 0 && (
               <p
                 role="alert"
@@ -440,8 +502,8 @@ export default function TransferAndLabelsPage() {
               >
                 Demirbaş numarası boş olan{" "}
                 <strong>{preview.existingTitleBlankAssetRows} satır</strong>, okulunuzda
-                zaten kayıtlı eserlerle eşleşiyor. İçe aktarırsanız her biri için bir
-                nüsha daha eklenir. Yeni nüsha gelmediyse yukarıdan “Yalnızca mevcut
+                zaten kayıtlı eserlerle eşleşiyor. İçe aktarırsanız bu eserlere yeni nüsha
+                eklenir. Yeni nüsha gelmediyse yukarıdan “Yalnızca mevcut
                 eserleri güncelle” seçeneğini kullanın.
               </p>
             )}
@@ -480,6 +542,7 @@ export default function TransferAndLabelsPage() {
                     <th className="px-2.5 py-2 font-bold">ISBN</th>
                     <th className="px-2.5 py-2 font-bold">Eser Adı</th>
                     <th className="px-2.5 py-2 font-bold">Yazar</th>
+                    {!updatesOnly && <th className="px-2.5 py-2 font-bold">Nüsha</th>}
                     <th className="px-2.5 py-2 font-bold">Açıklama</th>
                   </tr>
                 </thead>
@@ -500,15 +563,17 @@ export default function TransferAndLabelsPage() {
                         className="px-2.5 py-1.5 font-semibold"
                         style={{
                           color:
-                            row.status === "valid"
-                              ? "var(--farabi-teal-text)"
-                              : row.status === "warning"
+                            row.status === "error"
+                              ? "var(--farabi-danger-text)"
+                              : row.status === "warning" || row.isIncomplete
                                 ? "var(--farabi-gold-text)"
-                                : "var(--farabi-danger-text)",
+                                : "var(--farabi-teal-text)",
                         }}
                       >
                         {row.status === "valid"
-                          ? "Geçerli"
+                          ? row.isIncomplete
+                            ? "Eksik bilgili"
+                            : "Geçerli"
                           : row.status === "warning"
                             ? updatesOnly
                               ? "Eşleşmedi"
@@ -523,6 +588,11 @@ export default function TransferAndLabelsPage() {
                       </td>
                       <td className="px-2.5 py-1.5">{row.title || "—"}</td>
                       <td className="px-2.5 py-1.5">{row.author || "—"}</td>
+                      {!updatesOnly && (
+                        <td className="px-2.5 py-1.5 tabular-nums">
+                          {row.status === "valid" ? row.copyCount : "—"}
+                        </td>
+                      )}
                       <td
                         className="px-2.5 py-1.5"
                         style={{ color: "var(--farabi-text-muted)" }}

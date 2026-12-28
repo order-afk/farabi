@@ -14,7 +14,10 @@ export interface SchoolTitle extends TitleDetails {
   catalogRecordId: string;
 }
 
-type FillableDetails = Pick<SchoolTitle, "isbn" | "publisher" | "publicationYear">;
+type FillableDetails = Pick<
+  SchoolTitle,
+  "isbn" | "author" | "publisher" | "publicationYear"
+>;
 
 function normalizeText(value: string | null | undefined): string {
   return (value ?? "")
@@ -24,7 +27,7 @@ function normalizeText(value: string | null | undefined): string {
     .replace(/\s+/g, " ");
 }
 
-const workKey = ({ title, author }: TitleDetails) =>
+const workKey = ({ title, author }: Pick<TitleDetails, "title" | "author">) =>
   `${normalizeText(title)}\u0000${normalizeText(author)}`;
 
 const isbnKey = (isbn: string | null | undefined) =>
@@ -62,6 +65,7 @@ function closest(titles: SchoolTitle[], row: TitleDetails): SchoolTitle | undefi
 export function missingDetails(title: SchoolTitle, row: TitleDetails): Partial<FillableDetails> {
   return {
     ...(!title.isbn && row.isbn ? { isbn: row.isbn } : {}),
+    ...(!title.author && row.author ? { author: row.author } : {}),
     ...(!title.publisher && row.publisher ? { publisher: row.publisher } : {}),
     ...(title.publicationYear == null && row.publicationYear != null
       ? { publicationYear: row.publicationYear }
@@ -84,7 +88,12 @@ export class SchoolTitles {
   }
 
   fillIn(title: SchoolTitle, details: Partial<FillableDetails>): void {
+    const withoutAuthor = this.#byWork.get(workKey(title));
     Object.assign(title, details);
+    if (details.author) {
+      withoutAuthor?.splice(withoutAuthor.indexOf(title), 1);
+      append(this.#byWork, workKey(title), title);
+    }
     if (details.isbn) append(this.#byIsbn, isbnKey(details.isbn), title);
   }
 
@@ -92,12 +101,18 @@ export class SchoolTitles {
   candidatesOf(rows: TitleDetails[]): SchoolTitle[] {
     return rows.flatMap((row) => [
       ...(this.#byWork.get(workKey(row)) ?? []),
+      ...(this.#byWork.get(workKey({ title: row.title })) ?? []),
       ...(row.isbn ? (this.#byIsbn.get(isbnKey(row.isbn)) ?? []) : []),
     ]);
   }
 
   find(row: TitleDetails, mode: MebImportMode): SchoolTitle | undefined {
-    const sameWork = this.#byWork.get(workKey(row)) ?? [];
+    let sameWork = this.#byWork.get(workKey(row)) ?? [];
+    if (sameWork.length === 0 && mode === "update_metadata_only") {
+      // A title that was imported without its author. Not when adding copies: different books can
+      // share a name.
+      sameWork = this.#byWork.get(workKey({ title: row.title })) ?? [];
+    }
     if (row.isbn) {
       const isbn = isbnKey(row.isbn);
       return (

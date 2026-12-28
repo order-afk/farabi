@@ -2,12 +2,16 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { readSheet, type CellValue, type SheetData } from "read-excel-file/node";
 import writeXlsxFile, { type Row } from "write-excel-file/node";
 import {
+  MEB_COLUMN_LABELS_TR,
   MEB_DEFAULT_SETTINGS,
   MEB_IMPORT_MAX_ROWS,
   MEB_TRANSFER_HEADERS,
   isValidAssetCode,
   mebNormalizedRowSchema,
+  parseCopyCount,
+  parsePublicationYear,
   resolveMebColumnKey,
+  tooManyCopiesMessage,
   type MebColumnKey,
   type MebImportCommitParsed,
   type MebImportCommitResponse,
@@ -167,7 +171,56 @@ interface RawMappedRow {
   title: string;
   author: string;
   publisher: string;
-  publicationYear: string | number;
+  publicationYear: number | null;
+  /** Null when the cell holds no sensible number. */
+  copyCount: number | null;
+  /** What is missing or was not understood; the row is imported all the same. */
+  notes: string[];
+}
+
+type MappedHeading = MebImportPreviewResponse["columns"][number] & { index: number };
+
+const HEADING_MAX_LENGTH = 60;
+/** Lists often begin with the name of the school or an empty row. */
+const HEADING_ROW_LIMIT = 10;
+
+/** Finds the row with the headings and says what they mean. */
+function readHeadings(sheet: SheetData): { rowIndex: number; headings: MappedHeading[] } {
+  const candidates = sheet.slice(0, HEADING_ROW_LIMIT).map((row, rowIndex) => {
+    const seen = new Set<MebColumnKey>();
+    const headings: MappedHeading[] = [];
+    row.forEach((cell, index) => {
+      const header = extractCellText(cell).replace(/\s+/g, " ").trim();
+      if (!header) return;
+      const key = resolveMebColumnKey(header);
+      const isFirst = key !== null && !seen.has(key);
+      if (isFirst) seen.add(key);
+      headings.push({
+        header: header.slice(0, HEADING_MAX_LENGTH),
+        key: isFirst ? key : null,
+        index,
+      });
+    });
+    return { rowIndex, headings, recognised: seen };
+  });
+
+  const complete = candidates.find(
+    ({ recognised }) => recognised.has("title") && recognised.has("author"),
+  );
+  if (complete) return complete;
+
+  const [best] = candidates.sort(
+    (a, b) => b.recognised.size - a.recognised.size || a.rowIndex - b.rowIndex,
+  );
+  const missing = (["title", "author"] as const)
+    .filter((key) => !best?.recognised.has(key))
+    .map((key) => MEB_COLUMN_LABELS_TR[key]);
+  const found = best?.headings.map(({ header }) => header).join(", ");
+  throw new AppError(
+    422,
+    "MISSING_REQUIRED_COLUMNS",
+    `Eksik zorunlu sütun başlığı: ${missing.join(", ")}.${found ? ` Dosyada bulunan başlıklar: ${found}.` : ""}`,
+  );
 }
 
 export async function previewMebWorkbook(
@@ -195,34 +248,15 @@ export async function previewMebWorkbook(
     );
   }
 
-  const headerRow = sheetRows[0] ?? [];
+  const { rowIndex: headerIndex, headings } = readHeadings(sheetRows);
   const columnMap = new Map<MebColumnKey, number>();
-
-  for (let colIdx = 0; colIdx < headerRow.length; colIdx += 1) {
-    const key = resolveMebColumnKey(extractCellText(headerRow[colIdx]));
-    if (key && !columnMap.has(key)) {
-      columnMap.set(key, colIdx);
-    }
-  }
-
-  const missingHeaders: string[] = [];
-  if (!columnMap.has("title")) {
-    missingHeaders.push("Eser Adı");
-  }
-  if (!columnMap.has("author")) {
-    missingHeaders.push("Yazar");
-  }
-  if (missingHeaders.length > 0) {
-    throw new AppError(
-      422,
-      "MISSING_REQUIRED_COLUMNS",
-      `Eksik zorunlu MEB sütun başlığı: ${missingHeaders.join(", ")}.`,
-    );
+  for (const { key, index } of headings) {
+    if (key) columnMap.set(key, index);
   }
 
   const rawRows: RawMappedRow[] = [];
 
-  for (let idx = 1; idx < sheetRows.length; idx += 1) {
+  for (let idx = headerIndex + 1; idx < sheetRows.length; idx += 1) {
     const row = sheetRows[idx] ?? [];
     const getCol = (key: MebColumnKey): CellValue | null | undefined => {
       const col = columnMap.get(key);
@@ -234,10 +268,8 @@ export async function previewMebWorkbook(
     const title = extractCellText(getCol("title")).trim();
     const author = extractCellText(getCol("author")).trim();
     const publisher = extractCellText(getCol("publisher")).trim();
-    const rawYearCell = getCol("publicationYear");
-    const publicationYearText = extractCellText(rawYearCell).trim();
-    const publicationYear: string | number =
-      typeof rawYearCell === "number" ? rawYearCell : publicationYearText;
+    const yearText = extractCellText(getCol("publicationYear")).trim();
+    const countText = extractCellText(getCol("copyCount")).trim();
 
     const isBlankRow =
       assetNumber === "" &&
@@ -245,10 +277,28 @@ export async function previewMebWorkbook(
       title === "" &&
       author === "" &&
       publisher === "" &&
-      publicationYearText === "";
+      yearText === "" &&
+      countText === "";
 
     if (isBlankRow) {
       continue;
+    }
+
+    const notes: string[] = [];
+    if (author === "" && mode === "add_copies") {
+      notes.push("Yazar boş; eser yazarsız kaydedilecek.");
+    }
+    const publicationYear = parsePublicationYear(yearText) ?? null;
+    if (yearText !== "" && publicationYear === null) {
+      notes.push(
+        `“${yearText.slice(0, 30)}” geçerli bir basım yılı değil; yıl alınmayacak.`,
+      );
+    }
+    // Updating titles adds no copies, whatever the list says.
+    let copyCount: number | null = 1;
+    if (mode === "add_copies" && columnMap.has("copyCount")) {
+      if (countText === "") notes.push("Kitap sayısı boş; 1 nüsha eklenecek.");
+      else copyCount = parseCopyCount(countText);
     }
 
     rawRows.push({
@@ -259,6 +309,8 @@ export async function previewMebWorkbook(
       author,
       publisher,
       publicationYear,
+      copyCount,
+      notes,
     });
 
     if (rawRows.length > MEB_IMPORT_MAX_ROWS) {
@@ -280,6 +332,7 @@ export async function previewMebWorkbook(
       author: raw.author,
       publisher: raw.publisher,
       publicationYear: raw.publicationYear,
+      copyCount: raw.copyCount ?? Number.NaN,
     });
     if (result.success && result.data.assetNumber) {
       candidateAssets.add(result.data.assetNumber);
@@ -311,6 +364,8 @@ export async function previewMebWorkbook(
   let warningRows = 0;
   let errorRows = 0;
   let existingTitleBlankAssetRows = 0;
+  let incompleteRows = 0;
+  let copiesToAdd = 0;
 
   for (const { raw, result } of parsedResults) {
     if (!result.success) {
@@ -324,11 +379,8 @@ export async function previewMebWorkbook(
         title: raw.title,
         author: raw.author,
         publisher: raw.publisher || null,
-        publicationYear:
-          typeof raw.publicationYear === "number" &&
-          Number.isInteger(raw.publicationYear)
-            ? raw.publicationYear
-            : null,
+        publicationYear: raw.publicationYear,
+        copyCount: raw.copyCount ?? 1,
         messages,
       });
       continue;
@@ -336,6 +388,9 @@ export async function previewMebWorkbook(
 
     const normalized = result.data;
     const title = titles.find(normalized, mode);
+    const { copyCount } = normalized;
+    const isIncomplete = raw.notes.length > 0;
+    if (isIncomplete) incompleteRows += 1;
 
     if (mode === "update_metadata_only") {
       const details = title && missingDetails(title, normalized);
@@ -348,26 +403,30 @@ export async function previewMebWorkbook(
         assetNumber: normalized.assetNumber ?? null,
         isbn: normalized.isbn ?? null,
         title: normalized.title,
-        author: normalized.author,
+        author: normalized.author ?? "",
         publisher: normalized.publisher ?? null,
         publicationYear: normalized.publicationYear ?? null,
-        messages: [describeCompletion(details)],
+        copyCount,
+        messages: [...raw.notes, describeCompletion(details)],
+        isIncomplete,
         matchesExistingTitle: Boolean(title),
       });
       continue;
     }
 
-    const messages: string[] = [];
+    const messages = [...raw.notes];
     let isDuplicateAsset = false;
 
     if (!normalized.assetNumber) {
-      messages.push(
-        "Demirbaş numarası boş; içe aktarımda otomatik üretilecektir.",
-      );
+      if (columnMap.has("assetNumber")) {
+        messages.push(
+          "Demirbaş numarası boş; içe aktarımda otomatik üretilecektir.",
+        );
+      }
       if (title) {
         existingTitleBlankAssetRows += 1;
         messages.push(
-          "Bu eser okulunuzda zaten kayıtlı; bir nüsha daha eklenecektir.",
+          `Bu eser okulunuzda zaten kayıtlı; ${copyCount === 1 ? "bir" : copyCount} nüsha daha eklenecektir.`,
         );
       }
     } else if (existingAssetSet.has(normalized.assetNumber)) {
@@ -392,27 +451,36 @@ export async function previewMebWorkbook(
         assetNumber: normalized.assetNumber ?? null,
         isbn: normalized.isbn ?? null,
         title: normalized.title,
-        author: normalized.author,
+        author: normalized.author ?? "",
         publisher: normalized.publisher ?? null,
         publicationYear: normalized.publicationYear ?? null,
+        copyCount,
         messages,
+        isIncomplete,
         isDuplicateAsset: true,
       });
     } else {
       validRows += 1;
+      copiesToAdd += copyCount;
       previewRows.push({
         rowNumber: raw.rowNumber,
         status: "valid",
         assetNumber: normalized.assetNumber ?? null,
         isbn: normalized.isbn ?? null,
         title: normalized.title,
-        author: normalized.author,
+        author: normalized.author ?? "",
         publisher: normalized.publisher ?? null,
         publicationYear: normalized.publicationYear ?? null,
+        copyCount,
         messages,
+        isIncomplete,
         matchesExistingTitle: Boolean(title),
       });
     }
+  }
+
+  if (copiesToAdd > MEB_IMPORT_MAX_ROWS) {
+    throw new AppError(422, "COPY_LIMIT_EXCEEDED", tooManyCopiesMessage(copiesToAdd));
   }
 
   return {
@@ -421,6 +489,9 @@ export async function previewMebWorkbook(
     warningRows,
     errorRows,
     truncated: false,
+    columns: headings.map(({ header, key }) => ({ header, key })),
+    incompleteRows,
+    copiesToAdd,
     existingTitleBlankAssetRows,
     rows: previewRows,
   };
@@ -435,6 +506,7 @@ function describeCompletion(
   }
   const names = [
     details.isbn && "ISBN",
+    details.author && "yazar",
     details.publisher && "yayınevi",
     details.publicationYear && "yayın yılı",
   ].filter(Boolean);
@@ -550,6 +622,36 @@ export async function commitMebImport(
     let createdCopies = 0;
     let skippedRows = 0;
 
+    const nextAssetNumber = async (): Promise<string> => {
+      for (let attempt = 0; attempt < 10_000; attempt += 1) {
+        nextSeq += 1;
+        const candidate = `${prefix}-${String(nextSeq).padStart(6, "0")}`;
+        if (!isValidAssetCode(candidate) || knownAssets.has(candidate)) {
+          continue;
+        }
+        const [collision] = await tx
+          .select({ id: copies.id })
+          .from(copies)
+          .where(
+            and(
+              eq(copies.schoolId, schoolId),
+              eq(copies.assetNumber, candidate),
+              isNull(copies.deletedAt),
+            ),
+          )
+          .limit(1);
+        if (!collision) {
+          seqChanged = true;
+          return candidate;
+        }
+      }
+      throw new AppError(
+        409,
+        "ASSET_SEQUENCE_EXHAUSTED",
+        "Otomatik demirbaş numarası üretilemedi.",
+      );
+    };
+
     for (const row of input.rows) {
       if (!addsCopies) {
         const title = titles.find(row, input.mode);
@@ -574,43 +676,6 @@ export async function commitMebImport(
         );
       }
 
-      let resolvedAssetNumber = row.assetNumber;
-      if (!resolvedAssetNumber) {
-        let candidate = "";
-        let found = false;
-        for (let attempt = 0; attempt < 10_000; attempt += 1) {
-          nextSeq += 1;
-          candidate = `${prefix}-${String(nextSeq).padStart(6, "0")}`;
-          if (!isValidAssetCode(candidate) || knownAssets.has(candidate)) {
-            continue;
-          }
-          const [collision] = await tx
-            .select({ id: copies.id })
-            .from(copies)
-            .where(
-              and(
-                eq(copies.schoolId, schoolId),
-                eq(copies.assetNumber, candidate),
-                isNull(copies.deletedAt),
-              ),
-            )
-            .limit(1);
-          if (!collision) {
-            found = true;
-            break;
-          }
-        }
-        if (!found) {
-          throw new AppError(
-            409,
-            "ASSET_SEQUENCE_EXHAUSTED",
-            "Otomatik demirbaş numarası üretilemedi.",
-          );
-        }
-        resolvedAssetNumber = candidate;
-        seqChanged = true;
-      }
-
       const existingTitle = titles.find(row, input.mode);
       let schoolMaterialId: string;
 
@@ -624,7 +689,7 @@ export async function commitMebImport(
           .values({
             isbn: row.isbn ?? null,
             title: row.title,
-            author: row.author,
+            author: row.author ?? null,
             publisher: row.publisher ?? null,
             publicationYear: row.publicationYear ?? null,
             materialType: "book",
@@ -663,22 +728,24 @@ export async function commitMebImport(
         createdMaterials += 1;
       }
 
-      insertedCopies.push(
-        ...(await tx
-          .insert(copies)
-          .values({
-            schoolId,
-            schoolMaterialId,
-            unitId: input.unitId,
-            assetNumber: resolvedAssetNumber,
-            loanStatus: "available",
-            condition: "good",
-          })
-          .returning()),
-      );
-
-      knownAssets.add(resolvedAssetNumber);
-      createdCopies += 1;
+      for (let copy = 0; copy < row.copyCount; copy += 1) {
+        const assetNumber = row.assetNumber ?? (await nextAssetNumber());
+        insertedCopies.push(
+          ...(await tx
+            .insert(copies)
+            .values({
+              schoolId,
+              schoolMaterialId,
+              unitId: input.unitId,
+              assetNumber,
+              loanStatus: "available",
+              condition: "good",
+            })
+            .returning()),
+        );
+        knownAssets.add(assetNumber);
+        createdCopies += 1;
+      }
     }
 
     await completion.searchCovers();
