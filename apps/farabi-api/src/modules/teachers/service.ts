@@ -10,15 +10,19 @@ import type {
 import {
   loans,
   memberships,
-  schools,
   students,
   users,
   type FarabiDatabase,
 } from "../../db/index";
 import { transactionWithDeadlockRetry } from "../../db/transaction";
 import { AppError } from "../../errors";
+import {
+  createAccountInTx,
+  getSchoolCode,
+  setTemporaryPasswordInTx,
+} from "../auth/accounts";
 import { generateTemporaryPassword, hashPassword } from "../auth/crypto";
-import { revokeSessionsInTx, setLoginActiveInTx } from "../auth/login-access";
+import { setLoginActiveInTx } from "../auth/login-access";
 import { cancelStudentReservationsInTx } from "../circulation/service";
 import {
   escapeIlikePattern,
@@ -59,18 +63,6 @@ async function countOpenLoans(
     )
     .groupBy(loans.borrowerUserId);
   return new Map(rows.map((row) => [row.userId, row.open]));
-}
-
-async function getSchoolCode(tx: DbOrTx, schoolId: string): Promise<string> {
-  const [school] = await tx
-    .select({ code: schools.code })
-    .from(schools)
-    .where(eq(schools.id, schoolId))
-    .limit(1);
-  if (!school) {
-    throw new AppError(404, "SCHOOL_NOT_FOUND", "Okul kaydı bulunamadı.");
-  }
-  return school.code;
 }
 
 export async function listTeacherAccounts(
@@ -134,36 +126,16 @@ export async function createTeacher(
   input: CreateTeacherInput,
 ): Promise<TeacherCredentialsResponse> {
   const temporaryPassword = generateTemporaryPassword();
-  const passwordHash = await hashPassword(temporaryPassword);
+  const temporaryPasswordHash = await hashPassword(temporaryPassword);
 
   return db.transaction(async (tx) => {
     const schoolCode = await getSchoolCode(tx, auth.schoolId);
-    const [user] = await tx
-      .insert(users)
-      .values({
-        username: input.username,
-        passwordHash,
-        mustChangePassword: true,
-        fullName: input.fullName,
-      })
-      .onConflictDoNothing({ target: users.username })
-      .returning({
-        userId: users.id,
-        fullName: users.fullName,
-        username: users.username,
-      });
-    if (!user) {
-      // Usernames are shared by all schools: say no more than that this one is taken.
-      throw new AppError(
-        409,
-        "USERNAME_TAKEN",
-        "Bu kullanıcı adı kullanılıyor. Lütfen başka bir kullanıcı adı seçin.",
-      );
-    }
-    await tx.insert(memberships).values({
+    const user = await createAccountInTx(tx, {
       schoolId: auth.schoolId,
-      userId: user.userId,
+      username: input.username,
+      fullName: input.fullName,
       role: "teacher",
+      temporaryPasswordHash,
     });
 
     // KVKK: neither the name, the username nor the password goes into audit_logs.
@@ -275,7 +247,7 @@ export async function setTeacherActive(
 const RESETTABLE_ROLES: UserRole[] = ["teacher", "student"];
 
 /** Roles at the own school that are refused by name; the others are no teachers at all. */
-const STAFF_ROLES: readonly UserRole[] = ["school_admin", "librarian"];
+const LIBRARY_STAFF_ROLES: readonly UserRole[] = ["school_admin", "librarian"];
 
 /** Replaces an active teacher's password with a temporary one, which is returned only here. */
 export async function resetTeacherPassword(
@@ -284,7 +256,7 @@ export async function resetTeacherPassword(
   teacherUserId: string,
 ): Promise<TeacherCredentialsResponse> {
   const temporaryPassword = generateTemporaryPassword();
-  const passwordHash = await hashPassword(temporaryPassword);
+  const temporaryPasswordHash = await hashPassword(temporaryPassword);
 
   return transactionWithDeadlockRetry(db, async (tx) => {
     // The same row that deactivation locks.
@@ -300,7 +272,7 @@ export async function resetTeacherPassword(
       )
       .limit(1)
       .for("update", { of: memberships });
-    if (!member || (member.role !== "teacher" && !STAFF_ROLES.includes(member.role))) {
+    if (!member || (member.role !== "teacher" && !LIBRARY_STAFF_ROLES.includes(member.role))) {
       throw new AppError(404, "TEACHER_NOT_FOUND", "Öğretmen kaydı bulunamadı.");
     }
     const { role: _role, ...teacher } = member;
@@ -330,17 +302,10 @@ export async function resetTeacherPassword(
       );
     }
 
-    // Before the sessions: this waits for a password change in progress, whose new session has
-    // to end as well. A change that waits for this one finds its old password gone and fails.
-    const now = new Date();
-    await tx
-      .update(users)
-      .set({ passwordHash, mustChangePassword: true, updatedAt: now })
-      .where(eq(users.id, teacherUserId));
-    await revokeSessionsInTx(tx, {
+    await setTemporaryPasswordInTx(tx, {
       schoolId: auth.schoolId,
       userId: teacherUserId,
-      now,
+      temporaryPasswordHash,
     });
 
     // KVKK: neither the name, the username nor the password goes into audit_logs.

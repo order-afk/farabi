@@ -64,7 +64,23 @@ The command runs inside the production container and asks, in Turkish, for:
 
 Then sign in at `http://<LAN_IP>:8080` with that username and password. Next, open **Birimler** and add the first library unit (e.g. `Ana Kütüphane`) before adding books.
 
+Open **Görevliler** to give the librarian and the duty students accounts of their own, and add a **second administrator**. Administrators reset each other's forgotten passwords there, and one who leaves the school is deactivated by the other. Nobody can deactivate their own account, so the school always keeps an administrator.
+
 The command refuses to run if the database already contains any school administrator, including a deactivated one or the demo accounts from `--with-demo-seed`. If a prompt or check fails, nothing is saved and you can run it again.
+
+### When No Administrator Can Sign In
+
+A forgotten password of a librarian or a duty student, or of one of several administrators, is reset in **Görevliler**; a teacher's in **Öğretmenler**. If no administrator can sign in any more, for example because the only one has left, run this from the repository root:
+
+```bash
+docker compose -f docker-compose.lan.yml --env-file .env.lan exec farabi-api ./node_modules/.bin/tsx src/cli/reset-admin-password.ts
+```
+
+The command lists the usernames of the active administrators, asks for one of them and prints a temporary password. The previous password and all open sessions of that account end. FARABİ asks for a new password at the next login. No other data changes, and the reset appears in the audit list under **Ayarlar & Yedek**.
+
+After somebody has left, sign in with their account this way, add an administrator for the new person in **Görevliler**, and let that person deactivate the old account.
+
+If the login page says that there were too many failed attempts, wait for the time it shows (five minutes at most) and try again.
 
 ### Upgrading to a New Version
 

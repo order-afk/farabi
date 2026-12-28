@@ -44,6 +44,7 @@ import { registerOpsRoutes } from "./modules/ops/routes";
 import { registerReadingRoutes } from "./modules/reading/routes";
 import { registerReportsRoutes } from "./modules/reports/routes";
 import { registerReservationRoutes } from "./modules/reservations/routes";
+import { registerStaffRoutes } from "./modules/staff/routes";
 import { registerStudentRoutes } from "./modules/students/routes";
 import { registerTeacherRoutes } from "./modules/teachers/routes";
 import { registerUnitRoutes } from "./modules/units/routes";
@@ -268,6 +269,7 @@ export async function buildApp(
   await registerLabelRoutes(app, { db, guards });
   await registerStudentRoutes(app, { db, guards });
   await registerTeacherRoutes(app, { db, guards });
+  await registerStaffRoutes(app, { db, guards });
   await registerReportsRoutes(app, { db, guards });
   await registerReadingRoutes(app, { db, guards, bookMetadata });
   await registerOpsRoutes(app, { db, guards });

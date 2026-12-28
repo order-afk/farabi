@@ -47,6 +47,7 @@ const MaterialDetailPage = lazy(() => import("./MaterialDetailPage"));
 const OpsSettingsPage = lazy(() => import("./OpsSettingsPage"));
 const ReportsPage = lazy(() => import("./ReportsPage"));
 const ReservationsPage = lazy(() => import("./ReservationsPage"));
+const StaffPage = lazy(() => import("./StaffPage"));
 const StudentLoansPage = lazy(() => import("./StudentLoansPage"));
 const StudentPopularBooksPage = lazy(() => import("./StudentPopularBooksPage"));
 const StudentReadBooksPage = lazy(() => import("./StudentReadBooksPage"));
@@ -128,6 +129,9 @@ function getNavGroupsForRole(role: UserRole): ReadonlyArray<NavGroup> {
         items: [
           { id: "transfer", label: "Veri & Etiket", icon: TransferIcon },
           { id: "reports", label: "Raporlar", icon: ReportsIcon },
+          ...(role === "school_admin"
+            ? [{ id: "staff", label: "Görevliler", icon: KeyIcon }]
+            : []),
           { id: "ops", label: "Ayarlar & Yedek", icon: SettingsIcon },
         ],
       },
@@ -567,6 +571,10 @@ export function AppShell({
 
     if (activeSection === "reports" && canMutateInventory) {
       return <ReportsPage />;
+    }
+
+    if (activeSection === "staff" && user.role === "school_admin") {
+      return <StaffPage ownUserId={user.id} />;
     }
 
     if (activeSection === "ops" && canMutateInventory) {

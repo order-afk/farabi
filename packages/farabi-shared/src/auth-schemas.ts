@@ -174,6 +174,23 @@ export const newUsernameSchema = z
     "Kullanıcı adında T.C. kimlik numarası veya telefon numarası kullanılamaz.",
   );
 
+/** The name of the person a new account is for. */
+export const newFullNameSchema = z
+  .string({ error: "Ad soyad zorunludur." })
+  .trim()
+  .transform((value) => value.replace(/\s+/g, " "))
+  .pipe(
+    z
+      .string()
+      .min(2, "Ad soyad en az 2 karakter olmalıdır.")
+      .max(120, "Ad soyad en fazla 120 karakter olabilir.")
+      .regex(/^\P{Cc}*$/u, "Ad soyad geçersiz karakter içeriyor.")
+      .refine(
+        (value) => !containsPersonalNumber(value),
+        "Ad soyad alanına T.C. kimlik numarası veya telefon numarası yazılamaz.",
+      ),
+  );
+
 export const strongPasswordSchema = z
   .string({ error: "Parola zorunludur." })
   .min(8, "Parola en az 8 karakter olmalıdır.")
