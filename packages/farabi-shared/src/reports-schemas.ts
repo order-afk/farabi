@@ -89,6 +89,7 @@ export const AUDIT_ACTION_LABELS_TR: Readonly<Record<string, string>> = {
   SHELF_BULK_DEACTIVATED: "Toplu Raf Pasife Alma",
   SHELF_BULK_UPDATED: "Toplu Raf Düzenleme",
   SHELF_BULK_DELETED: "Toplu Raf Silme",
+  SHELF_COPIES_MOVED: "Kitapları Başka Rafa Taşıma",
   SHELF_STICKERS_PDF_GENERATED: "Raf QR Sticker PDF Üretildi",
   STUDENT_CREATED: "Öğrenci Kaydı",
   STUDENT_UPDATED: "Öğrenci Güncelleme",

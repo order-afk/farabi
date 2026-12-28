@@ -211,6 +211,94 @@ test.describe("Shelf management: status, selection, bulk edit and delete", () =>
     ).toHaveText(`${full} (pasif)`);
   });
 
+  test("the books of several shelves move to another one", async ({ page }) => {
+    const prefix = uniquePrefix();
+    const [full, empty, target, off] = [1, 2, 3, 4].map((n) => `${prefix}${n}`) as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    await openShelves(page);
+    await addShelves(page, [full, empty, target, off]);
+    await toggle(page, off).click();
+    await expect(toggle(page, off)).not.toBeChecked();
+    await putBookOn(page, full);
+
+    await check(page, full).check();
+    await check(page, empty).check();
+    await page.getByTestId("shelf-bulk-move").click();
+    const dialog = page.getByRole("dialog", { name: "Başka Rafa Taşı" });
+    await expect(dialog).toContainText("Seçili 2 raftaki 1 nüsha");
+    const save = dialog.getByTestId("shelf-move-confirm");
+    await expect(save).toBeDisabled();
+    // Neither the shelves that are being emptied nor inactive ones can be the target.
+    const select = dialog.getByLabel("Hedef raf");
+    await expect(select.locator("option", { hasText: prefix })).toHaveText([
+      `${target} (0 nüsha)`,
+    ]);
+    await select.selectOption({ label: `${target} (0 nüsha)` });
+    await save.click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("shelves-feedback")).toHaveText(
+      `1 nüsha ${target} rafına taşındı.`,
+    );
+    await expect(page.getByTestId("shelf-bulk-move")).toBeFocused();
+    await expect(row(page, full).getByTestId("shelf-copy-count")).toHaveText("0");
+    await expect(row(page, target).getByTestId("shelf-copy-count")).toHaveText("1");
+
+    // The emptied shelves are still selected, so they can go at once.
+    await page.getByTestId("shelf-bulk-delete").click();
+    await page.getByTestId("shelf-delete-confirm").click();
+    await expect(page.getByTestId("shelves-feedback")).toHaveText("2 raf silindi.");
+
+    await page.getByTestId("nav-catalog").click();
+    await page.getByTestId("barcode-input").fill(`RAF-${full}`);
+    await page.getByTestId("barcode-submit").click();
+    await page.getByRole("button", { name: "Materyale Git" }).click();
+    await expect(
+      page.getByLabel(`RAF-${full} raf konumu`).locator("option:checked"),
+    ).toHaveText(target);
+  });
+
+  test("a shelf that cannot be deleted is emptied from the same dialog", async ({ page }) => {
+    const prefix = uniquePrefix();
+    const full = `${prefix}1`;
+    const target = `${prefix}2`;
+    await openShelves(page);
+    await page.getByTestId("unit-name-input").fill(`E2E Depo ${prefix}`);
+    await page.getByTestId("unit-create-submit").click();
+    await expect(page.getByTestId("units-table")).toContainText(`E2E Depo ${prefix}`);
+    await addShelves(page, [full]);
+    await page.getByTestId("shelf-unit-select").selectOption({ label: `E2E Depo ${prefix}` });
+    await addShelves(page, [target]);
+    await putBookOn(page, full);
+
+    await check(page, full).check();
+    await page.getByTestId("shelf-bulk-delete").click();
+    await page.getByTestId("shelf-delete-confirm").click();
+    await page.getByTestId("shelf-blocked-move").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toHaveAccessibleName("Başka Rafa Taşı");
+    await expect(dialog).toBeFocused();
+    await dialog.getByLabel("Hedef raf").selectOption({ label: `${target} (0 nüsha)` });
+    await expect(dialog).toContainText(`E2E Depo ${prefix} birimine geçer`);
+
+    await page.route("**/inventory/shelves/bulk", (route) =>
+      route.fulfill({ status: 500, json: {} }),
+    );
+    await dialog.getByTestId("shelf-move-confirm").click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await page.unroute("**/inventory/shelves/bulk");
+    await dialog.getByTestId("shelf-move-confirm").click();
+    await expect(dialog).toHaveCount(0);
+    // The button that opened the dialog went away with the one before it.
+    await expect(page.getByTestId("shelves-list")).toBeFocused();
+    await expect(row(page, target).getByTestId("shelf-copy-count")).toHaveText("1");
+  });
+
   test("an empty shelf is deleted, and the list keeps the focus", async ({ page }) => {
     const code = `${uniquePrefix()}1`;
     await openShelves(page);

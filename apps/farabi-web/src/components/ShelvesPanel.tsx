@@ -15,7 +15,11 @@ import {
   runShelfBulkAction,
   updateShelf,
 } from "../lib/inventory-client";
-import { DeleteShelvesDialog, EditShelvesDialog } from "./ShelfBulkDialogs";
+import {
+  DeleteShelvesDialog,
+  EditShelvesDialog,
+  MoveCopiesDialog,
+} from "./ShelfBulkDialogs";
 import { filterShelves, ShelfList, type ShelfFilter } from "./ShelfList";
 
 const ROW_LETTERS = Array.from({ length: 26 }, (_, i) =>
@@ -49,7 +53,7 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
 
   const [filter, setFilter] = useState<ShelfFilter>("all");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  const [dialog, setDialog] = useState<"edit" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "move" | "delete" | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   /** Shelves whose switch, or a bulk action, is waiting for the server. */
   const pending = useRef(new Set<string>());
@@ -568,6 +572,9 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
             <BulkButton testId="shelf-bulk-edit" onClick={() => setDialog("edit")}>
               Toplu Düzenle
             </BulkButton>
+            <BulkButton testId="shelf-bulk-move" onClick={() => setDialog("move")}>
+              Başka Rafa Taşı
+            </BulkButton>
             <BulkButton
               testId="shelf-bulk-delete"
               danger
@@ -597,12 +604,26 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
           onChanged={handleDialogChanged}
         />
       )}
+      {dialog === "move" && (
+        <MoveCopiesDialog
+          shelves={selected}
+          allShelves={shelves}
+          units={activeUnits}
+          returnFocusRef={listRef}
+          onClose={() => setDialog(null)}
+          onChanged={handleDialogChanged}
+        />
+      )}
       {dialog === "delete" && (
         <DeleteShelvesDialog
           shelves={selected}
           returnFocusRef={listRef}
           onClose={() => setDialog(null)}
           onChanged={handleDialogChanged}
+          onMoveCopies={(shelfIds) => {
+            setSelectedIds(new Set(shelfIds));
+            setDialog("move");
+          }}
         />
       )}
     </section>
