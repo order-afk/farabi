@@ -12,7 +12,7 @@ Run this review checklist on PRs touching auth, API routes, public/kiosk views, 
   - Turkish National ID (`T.C. Kimlik No` / `tc_no` / `tckn`)
   - Phone numbers or home addresses
   - Any unapproved personal attribute beyond `school_number`, `first_name`, `last_name`, `grade`, `section`, and active/soft-delete flags
-- Require digital student cards to carry only revocable random `frb_card_` tokens — never student names, numbers, or internal PKs.
+- Require the barcode of a student card to be random and revocable (`STD` and twelve digits, or an older `frb_card_` token) — never made from student names, numbers, or internal PKs.
 - Use synthetic test data only in seeds, fixtures, and screenshots.
 
 ## 2. Public & Kiosk Boundary

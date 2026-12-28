@@ -1,29 +1,24 @@
 import {
   bulkDeactivateStudentsResponseSchema,
-  issuedCardResponseSchema,
   myLibraryCardResponseSchema,
   paginatedStudentsResponseSchema,
   revokeCardResponseSchema,
   studentDetailDtoSchema,
   studentImportCommitResponseSchema,
   studentImportPreviewResponseSchema,
-  studentPasswordResetResponseSchema,
   studentProfileResponseSchema,
   type BulkDeactivateStudentsRequest,
   type BulkDeactivateStudentsResponse,
   type CreateStudentInput,
   type IssueStudentCardsPdfRequest,
-  type IssuedCardResponse,
   type MyLibraryCardResponse,
   type PaginatedStudentsResponse,
-  type RevokeCardInput,
   type RevokeCardResponse,
   type StudentCardsPdfRequest,
   type StudentDetailDto,
   type StudentImportCommitRequest,
   type StudentImportCommitResponse,
   type StudentImportPreviewResponse,
-  type StudentPasswordResetResponse,
   type StudentProfileResponse,
   type StudentsListQuery,
   type UpdateStudentInput,
@@ -118,30 +113,15 @@ export function updateStudent(
   );
 }
 
-export function issueStudentCard(
-  studentId: string,
-): Promise<IssuedCardResponse> {
-  return requestJson(
-    `/api/v1/students/${encodeURIComponent(studentId)}/cards/issue`,
-    issuedCardResponseSchema,
-    "Öğrenci kütüphane kartı üretilemedi.",
-    { method: "POST" },
-  );
-}
-
+/** Cancels the student's card, with its barcode, login code and sessions. */
 export function revokeStudentCard(
   studentId: string,
-  cardId: string,
-  input: RevokeCardInput = {},
 ): Promise<RevokeCardResponse> {
   return requestJson(
-    `/api/v1/students/${encodeURIComponent(studentId)}/cards/${encodeURIComponent(cardId)}/revoke`,
+    `/api/v1/students/${encodeURIComponent(studentId)}/cards/revoke`,
     revokeCardResponseSchema,
     "Öğrenci kütüphane kartı iptal edilemedi.",
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    },
+    { method: "POST" },
   );
 }
 
@@ -229,21 +209,6 @@ export function getMyLibraryCard(): Promise<MyLibraryCardResponse> {
 }
 
 /**
- * Requests a one-time temporary password reset (or initial student account activation).
- * Never persist the returned temporaryPassword to storage.
- */
-export function resetStudentPassword(
-  studentId: string,
-): Promise<StudentPasswordResetResponse> {
-  return requestJson(
-    `/api/v1/students/${encodeURIComponent(studentId)}/reset-password`,
-    studentPasswordResetResponseSchema,
-    "Öğrenci parolası sıfırlanamadı.",
-    { method: "POST" },
-  );
-}
-
-/**
  * Transactionally issues or rotates 6-digit student card codes and downloads the A4 2×5
  * vector Code 128 PDF blob directly.
  */
@@ -284,5 +249,3 @@ export function bulkDeactivateStudents(
     },
   );
 }
-
-

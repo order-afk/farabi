@@ -17,7 +17,7 @@ Before any pilot release or circulation/auth PR merge, these regression scenario
 1. **Concurrent Double-Loan (`409 Conflict`):** Two simultaneous checkout requests for the same `copy_id` result in exactly one `200`/`201` loan and one `409 Conflict` (verified via `SELECT ... FOR UPDATE` + partial unique index).
 2. **Cross-School Access Denial:** Authenticated user from School A attempting to read/mutate a copy, student, or loan belonging to School B is rejected (`403`/`404`) with zero data leakage.
 3. **4th-Book Limit (`422 Unprocessable Entity`):** Student with 3 active loans attempting a 4th checkout is rejected with `422` and a Turkish (`tr-TR`) error message.
-4. **Revoked Card Rejection:** Scanning a revoked `frb_card_` token fails checkout/identification immediately.
+4. **Revoked Card Rejection:** The barcode, login code and open session of a cancelled or replaced student card fail immediately, and so does a revoked `frb_card_` token.
 5. **Corrupted EAN-13 Handling:** Scanning an ISBN with an invalid check digit returns `unknown` from the barcode parser and never creates/matches a malformed catalog record.
 
 ## 3. GitHub Actions CI Quota Discipline

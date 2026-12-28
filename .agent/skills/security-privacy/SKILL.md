@@ -27,6 +27,8 @@ This skill defines non-negotiable security and privacy controls for **FARABİ**.
 - **Student Data Isolation:** A `student` or `teacher` may only read their own loans, reservations, and digital card. They must never access other students' borrowing histories.
 - **Restricted `student_assistant`:** Duty students (*Nöbetçi Öğrenci*) may only execute checkout, return, and inventory scan endpoints. Block access to user management, `schools.settings_json`, Excel import/export, `audit_logs`, and copy deletion.
 
-## 4. Revocable Digital Student Cards (`card_token`)
-- Generate `card_token` using `crypto.randomBytes(24).toString('base64url')` prefixed with `frb_card_`.
-- Store a revocable status (`is_active` / `revoked_at`) so lost or compromised cards can be immediately invalidated and reissued without changing `school_number` or student history.
+## 4. Revocable Student Cards
+- **One valid card per student:** Printing, cancelling and deactivating all go through `endStudentCardsInTx()`, which ends the barcode, the login code, any `frb_card_` card and the student's sessions together. A lost card must stop working at the desk and at the login at once.
+- **Printed card:** a random barcode (`generateStudentCardBarcode()`) and a random 6-digit code. Store only the code's salted `scrypt` hash; show the code only on the PDF. Without `card_code_hash` the barcode is not valid either.
+- **Older `frb_card_` cards:** `card_token` is `crypto.randomBytes(24).toString('base64url')` with that prefix, and `library_cards.status` tells whether it is still valid.
+- Students sign in with school number and card code only. They have no password, so never offer to reset one.

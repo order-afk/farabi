@@ -49,24 +49,24 @@ const WELCOME_SPREADS: readonly BookSpread[] = [
     tabLabel: "2. Öğrenciler",
     chapterCode: "BÖLÜM II",
     kicker: "OKUYUCU REHBERİ",
-    title: "Katalog tarama, ödünç takibi ve dijital kütüphane kartı.",
-    lead: "Öğrenciler konuya veya yazara göre kitap arayabilir, aktif ödünçlerin teslim tarihlerini izleyebilir ve barkodlu dijital kartla kütüphane masasında hızlı işlem yapabilir.",
+    title: "Kütüphane kartıyla giriş, ödünç takibi ve okuma geçmişi.",
+    lead: "Öğrenciler okul numarası ve kartlarındaki 6 haneli kodla giriş yapar; teslim tarihlerini, rezervasyonlarını, okudukları kitapları ve okulda popüler olanları görür.",
     quote:
-      "Kitap arama, teslim takibi ve kişisel okuma kayıtları tek bir düzenli ekranda toplanır.",
+      "Teslim tarihleri, rezervasyonlar ve okunan kitaplar tek bir düzenli ekranda toplanır.",
     quoteSource: "Okuyucu Rehberi",
     highlightsTitle: "Öğrenci Araçları",
     highlights: [
       {
-        label: "Konu ve Raf Arama",
-        detail: "Dewey sınıfı, yazar adı veya ISBN ile katalogda hızlı arama.",
-      },
-      {
-        label: "Dijital Kart",
-        detail: "Yalnızca iptal edilebilir rastgele belirteç içeren Code 128 barkod.",
+        label: "Basılı Kütüphane Kartı",
+        detail: "Masada okutulan barkod ve giriş için 6 haneli kart kodu.",
       },
       {
         label: "Ödünç ve Rezervasyon",
-        detail: "Teslim tarihlerini görme, süre uzatma ve bekleme sırasına girme.",
+        detail: "Teslim tarihi ve bekleme sırası; süre uzatma ve rezervasyon masada yapılır.",
+      },
+      {
+        label: "Teneffüs Raf Bulucu",
+        detail: "Giriş yapmadan kitap, yazar veya raf koduyla hızlı arama.",
       },
     ],
     footnote: "Masaüstü ve mobil ekranlar için sade, okunaklı düzen.",
@@ -112,7 +112,7 @@ const WELCOME_SPREADS: readonly BookSpread[] = [
     highlights: [
       {
         label: "Minimum Veri (KVKK)",
-        detail: "Hassas kimlik bilgisi saklanmaz; kart belirteçleri gerektiğinde iptal edilir.",
+        detail: "Hassas kimlik bilgisi saklanmaz; öğrenci kartları gerektiğinde iptal edilir.",
       },
       {
         label: "Açık Standartlar",

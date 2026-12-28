@@ -8,7 +8,6 @@ import {
 import type {
   IssueStudentCardsPdfRequest,
   StudentDetailDto,
-  StudentPasswordResetResponse,
 } from "@farabi/shared";
 import { ApiClientError, formatApiError } from "../lib/api-client";
 import {
@@ -16,9 +15,7 @@ import {
   createStudent,
   downloadStudentCardsPdf,
   issueAndDownloadStudentCardsPdf,
-  issueStudentCard,
   listStudents,
-  resetStudentPassword,
   revokeStudentCard,
   updateStudent,
 } from "../lib/students-client";
@@ -26,33 +23,12 @@ import { isAbortError } from "../lib/pagination";
 import { triggerBrowserDownload } from "../lib/transfer-client";
 import { MoreHorizontalIcon } from "./Icons";
 import { ModalDialog } from "./ModalDialog";
-import { OneTimeCredentials } from "./OneTimeCredentials";
 import { PaginationControls } from "./PaginationControls";
 import StudentBulkImportPanel from "./StudentBulkImportPanel";
 
 const PAGE_SIZE = 25;
 
 type ActiveFilter = "all" | "true" | "false";
-
-interface IssuedBannerState {
-  studentId: string;
-  studentName: string;
-  schoolNumber: string;
-  maskedToken: string;
-  issuedAt: string;
-}
-
-function formatTurkishDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return new Intl.DateTimeFormat("tr-TR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
-}
 
 export default function StudentsPage() {
   const [students, setStudents] = useState<StudentDetailDto[]>([]);
@@ -74,9 +50,6 @@ export default function StudentsPage() {
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [issuedBanner, setIssuedBanner] = useState<IssuedBannerState | null>(
-    null,
-  );
 
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -108,7 +81,6 @@ export default function StudentsPage() {
     alreadyIssuedCount: number;
     totalCount: number;
     label: string;
-    returnToMenu: boolean;
   } | null>(null);
   const [reprintError, setReprintError] = useState<string | null>(null);
   const issueActionButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -137,13 +109,6 @@ export default function StudentsPage() {
   const menuPopoverRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  // One-time student password reset modal state (cleared immediately on close/unmount)
-  const [resetTarget, setResetTarget] = useState<StudentDetailDto | null>(null);
-  const [resetSubmitting, setResetSubmitting] = useState(false);
-  const [resetError, setResetError] = useState<string | null>(null);
-  const [resetResult, setResetResult] =
-    useState<StudentPasswordResetResponse | null>(null);
-
   // Synchronous action locks to prevent double-submit on slow HDD/legacy PCs
   const createLockRef = useRef(false);
   const editLockRef = useRef(false);
@@ -151,16 +116,8 @@ export default function StudentsPage() {
   const pdfLockRef = useRef(false);
   const issueCardCodesPdfLockRef = useRef(false);
   const bulkDeactivateLockRef = useRef(false);
-  const resetLockRef = useRef(false);
   const latestLoadRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  const closeResetModal = useCallback(() => {
-    setResetTarget(null);
-    setResetResult(null);
-    setResetError(null);
-    setResetSubmitting(false);
-  }, []);
 
   const closeReprintModal = useCallback(() => {
     setReprintConfirm(null);
@@ -175,8 +132,6 @@ export default function StudentsPage() {
 
   useEffect(() => {
     return () => {
-      // Ensure temporary credentials are cleared on unmount.
-      setResetResult(null);
       abortControllerRef.current?.abort();
     };
   }, []);
@@ -358,7 +313,7 @@ export default function StudentsPage() {
     }
   };
 
-  const handleIssueCard = async (student: StudentDetailDto) => {
+  const handleRevokeCard = async (student: StudentDetailDto) => {
     if (cardActionLockRef.current) {
       return;
     }
@@ -367,40 +322,9 @@ export default function StudentsPage() {
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const issued = await issueStudentCard(student.id);
-      setIssuedBanner({
-        studentId: student.id,
-        studentName: student.fullName,
-        schoolNumber: student.schoolNumber,
-        maskedToken: issued.card.maskedToken,
-        issuedAt: issued.card.issuedAt,
-      });
-      await loadStudents();
-    } catch (err) {
-      setErrorMessage(
-        formatApiError(err, "Öğrenci kütüphane kartı üretilemedi."),
-      );
-    } finally {
-      cardActionLockRef.current = false;
-      setBusyStudentId(null);
-    }
-  };
-
-  const handleRevokeCard = async (student: StudentDetailDto) => {
-    if (!student.activeCard || cardActionLockRef.current) {
-      return;
-    }
-    cardActionLockRef.current = true;
-    setBusyStudentId(student.id);
-    setErrorMessage(null);
-    setStatusMessage(null);
-    try {
-      await revokeStudentCard(student.id, student.activeCard.id);
-      if (issuedBanner?.studentId === student.id) {
-        setIssuedBanner(null);
-      }
+      await revokeStudentCard(student.id);
       setStatusMessage(
-        `${student.fullName} (${student.schoolNumber}) adlı öğrencinin kütüphane kartı iptal edildi.`,
+        `${student.fullName} (${student.schoolNumber}) adlı öğrencinin kütüphane kartı iptal edildi. Kartın barkodu ve giriş kodu artık geçersiz.`,
       );
       await loadStudents();
     } catch (err) {
@@ -413,31 +337,7 @@ export default function StudentsPage() {
     }
   };
 
-  const openResetModal = (student: StudentDetailDto) => {
-    setResetTarget(student);
-    setResetResult(null);
-    setResetError(null);
-  };
-
-  const handleConfirmResetPassword = async () => {
-    if (!resetTarget || resetLockRef.current) {
-      return;
-    }
-    resetLockRef.current = true;
-    setResetSubmitting(true);
-    setResetError(null);
-    try {
-      const response = await resetStudentPassword(resetTarget.id);
-      setResetResult(response);
-    } catch (err) {
-      setResetError(formatApiError(err, "Öğrenci parolası sıfırlanamadı."));
-    } finally {
-      resetLockRef.current = false;
-      setResetSubmitting(false);
-    }
-  };
-
-  const handleDownloadCardsPdf = async (specificStudentIds?: string[]) => {
+  const handleDownloadCardsPdf = async () => {
     if (pdfLockRef.current) {
       return;
     }
@@ -446,16 +346,14 @@ export default function StudentsPage() {
     setErrorMessage(null);
     try {
       const payload =
-        specificStudentIds && specificStudentIds.length > 0
-          ? { studentIds: specificStudentIds }
-          : selectedIds.size > 0
-            ? { studentIds: [...selectedIds] }
-            : cardPdfGradeSection
-              ? { gradeSection: cardPdfGradeSection }
-              : {
-                  grade: gradeFilter.trim() || undefined,
-                  section: sectionFilter.trim() || undefined,
-                };
+        selectedIds.size > 0
+          ? { studentIds: [...selectedIds] }
+          : cardPdfGradeSection
+            ? { gradeSection: cardPdfGradeSection }
+            : {
+                grade: gradeFilter.trim() || undefined,
+                section: sectionFilter.trim() || undefined,
+              };
 
       const file = await downloadStudentCardsPdf(payload);
       triggerBrowserDownload(file);
@@ -476,7 +374,6 @@ export default function StudentsPage() {
   const executeIssueCardCodesPdf = async (
     payload: IssueStudentCardsPdfRequest,
     label: string,
-    returnToMenu = false,
   ) => {
     if (issueCardCodesPdfLockRef.current) {
       return;
@@ -520,7 +417,6 @@ export default function StudentsPage() {
           alreadyIssuedCount,
           totalCount,
           label,
-          returnToMenu,
         });
       } else if (payload.confirmReprint) {
         setReprintError(
@@ -794,46 +690,6 @@ export default function StudentsPage() {
           }}
         >
           {statusMessage}
-        </div>
-      )}
-
-      {issuedBanner && (
-        <div
-          role="status"
-          data-testid="card-issued-banner"
-          className="rounded border p-3 flex flex-wrap items-center justify-between gap-3 text-sm tabular-nums"
-          style={{
-            backgroundColor: "var(--farabi-teal-soft)",
-            borderColor: "var(--farabi-teal)",
-            color: "var(--farabi-teal-text)",
-          }}
-        >
-          <div>
-            <strong>Yeni kart üretildi:</strong> {issuedBanner.studentName} (
-            {issuedBanner.schoolNumber}) · Maskeli Kart:{" "}
-            <code className="font-mono">{issuedBanner.maskedToken}</code> ·
-            Tarih: {formatTurkishDate(issuedBanner.issuedAt)}
-          </div>
-          <div className="flex items-center gap-2 no-print">
-            <button
-              type="button"
-              disabled={downloadingPdf}
-              onClick={() =>
-                void handleDownloadCardsPdf([issuedBanner.studentId])
-              }
-              data-testid="banner-download-card-pdf-btn"
-              className="farabi-btn-secondary px-3 py-1 text-xs"
-            >
-              Kart PDF İndir
-            </button>
-            <button
-              type="button"
-              onClick={() => setIssuedBanner(null)}
-              className="farabi-btn-secondary px-2 py-1 text-xs"
-            >
-              Kapat
-            </button>
-          </div>
         </div>
       )}
 
@@ -1208,7 +1064,8 @@ export default function StudentsPage() {
             ) : (
               students.map((student) => {
                 const isBusy = busyStudentId === student.id;
-                const hasActiveCard = student.activeCard !== null;
+                const hasActiveCard =
+                  student.hasCardCode || student.activeCard !== null;
                 return (
                   <tr
                     key={student.id}
@@ -1262,20 +1119,22 @@ export default function StudentsPage() {
                                 }
                           }
                         >
-                          {hasActiveCard
-                            ? `Aktif Kart (${student.activeCard!.maskedToken})`
-                            : "Kart Yok / İptal"}
+                          {student.activeCard
+                            ? `Aktif Kart (${student.activeCard.maskedToken})`
+                            : hasActiveCard
+                              ? "Aktif Kart"
+                              : "Kart Yok / İptal"}
                         </span>
-                        {student.hasCardCode && (
+                        {student.hasCardCode && student.cardBarcode && (
                           <span
-                            data-testid="student-card-code-badge"
+                            data-testid="student-card-barcode-badge"
                             className="rounded px-2 py-0.5 text-[11px] font-semibold font-mono whitespace-nowrap tabular-nums"
                             style={{
                               backgroundColor: "var(--farabi-primary-soft)",
                               color: "var(--farabi-primary-text)",
                             }}
                           >
-                            Kart Kodu: {student.cardBarcode ?? "Tanımlı"}
+                            Barkod: {student.cardBarcode}
                           </span>
                         )}
                       </div>
@@ -1284,12 +1143,20 @@ export default function StudentsPage() {
                       <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          disabled={isBusy || !student.isActive}
-                          onClick={() => void handleIssueCard(student)}
+                          disabled={
+                            isBusy || issuingCardCodesPdf || !student.isActive
+                          }
+                          onClick={(e) => {
+                            issueActionButtonRef.current = e.currentTarget;
+                            void executeIssueCardCodesPdf(
+                              { mode: "selected", studentIds: [student.id] },
+                              `${student.fullName} (${student.schoolNumber})`,
+                            );
+                          }}
                           data-testid="issue-card-btn"
                           className="farabi-btn-secondary px-2.5 py-1 text-xs whitespace-nowrap"
                         >
-                          Kart Üret / Yenile
+                          {hasActiveCard ? "Kartı Yenile & Bas" : "Kart Bas"}
                         </button>
 
                         <button
@@ -1375,30 +1242,8 @@ export default function StudentsPage() {
             color: "var(--farabi-text)",
           }}
         >
-          {openMenu.student.isActive && (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="reprint-card-code-btn"
-              onClick={() => {
-                const target = openMenu.student;
-                setOpenMenu(null);
-                void executeIssueCardCodesPdf(
-                  { mode: "selected", studentIds: [target.id] },
-                  `${target.fullName} (${target.schoolNumber})`,
-                  true,
-                );
-              }}
-              className="w-full text-left px-3 py-2 text-xs font-semibold cursor-pointer"
-              style={{
-                color: "var(--farabi-primary-text)",
-                backgroundColor: "transparent",
-              }}
-            >
-              Kartı Yenile &amp; Bas
-            </button>
-          )}
-          {openMenu.student.activeCard !== null && (
+          {(openMenu.student.hasCardCode ||
+            openMenu.student.activeCard !== null) && (
             <button
               type="button"
               role="menuitem"
@@ -1434,25 +1279,6 @@ export default function StudentsPage() {
           >
             Düzenle / Pasife Al
           </button>
-          {openMenu.student.isActive && (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="reset-password-btn"
-              onClick={() => {
-                const target = openMenu.student;
-                setOpenMenu(null);
-                openResetModal(target);
-              }}
-              className="w-full text-left px-3 py-2 text-xs font-semibold cursor-pointer"
-              style={{
-                color: "var(--farabi-text)",
-                backgroundColor: "transparent",
-              }}
-            >
-              Parola Sıfırla
-            </button>
-          )}
         </div>
       )}
 
@@ -1465,124 +1291,12 @@ export default function StudentsPage() {
         ariaLabel="Öğrenciler sayfalama"
       />
 
-      {resetTarget && (
-        <ModalDialog
-          labelledBy="reset-password-modal-title"
-          onClose={closeResetModal}
-          busy={resetSubmitting}
-          returnFocusRef={menuButtonRef}
-          testId="reset-password-modal"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <h2
-              id="reset-password-modal-title"
-              className="text-base font-bold"
-            >
-              {resetResult
-                ? "Geçici Öğrenci Giriş Bilgileri"
-                : "Öğrenci Parolasını Sıfırla"}
-            </h2>
-            <button
-              type="button"
-              onClick={closeResetModal}
-              disabled={resetSubmitting}
-              data-testid="reset-password-modal-close"
-              className="farabi-btn-secondary px-2 py-0.5 text-xs no-print"
-            >
-              Kapat
-            </button>
-          </div>
-
-          {resetError && (
-            <div
-              role="alert"
-              className="rounded border p-2.5 text-sm"
-              style={{
-                backgroundColor: "var(--farabi-danger-soft)",
-                borderColor: "var(--farabi-danger)",
-                color: "var(--farabi-danger-text)",
-              }}
-            >
-              {resetError}
-            </div>
-          )}
-
-          {!resetResult ? (
-            <div className="space-y-4">
-              <p
-                className="text-sm"
-                style={{ color: "var(--farabi-text-muted)" }}
-              >
-                <strong style={{ color: "var(--farabi-text)" }}>
-                  {resetTarget.fullName} ({resetTarget.schoolNumber})
-                </strong>{" "}
-                adlı öğrencinin önceki parolası ve açık oturumları iptal
-                edilecektir. Öğrencinin henüz giriş hesabı yoksa yeni bir
-                öğrenci hesabı otomatik olarak oluşturulacaktır.
-              </p>
-
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={closeResetModal}
-                  disabled={resetSubmitting}
-                  className="farabi-btn-secondary px-3 py-1.5 text-sm"
-                >
-                  Vazgeç
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleConfirmResetPassword()}
-                  disabled={resetSubmitting}
-                  data-testid="confirm-reset-password-btn"
-                  className="farabi-btn-primary px-3.5 py-1.5 text-sm font-bold"
-                >
-                  {resetSubmitting ? "Sıfırlanıyor..." : "Onayla ve Sıfırla"}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div
-                className="rounded border p-2.5 text-xs font-medium"
-                style={{
-                  backgroundColor: "var(--farabi-gold-soft)",
-                  borderColor: "var(--farabi-gold)",
-                  color: "var(--farabi-gold-text)",
-                }}
-              >
-                Bu geçici parola yalnızca bir kez gösterilir. Pencere
-                kapatıldığında tekrar görüntülenemez.
-              </div>
-
-              {resetResult.createdAccount && (
-                <p
-                  className="text-xs font-semibold"
-                  style={{ color: "var(--farabi-teal-text)" }}
-                >
-                  Yeni öğrenci giriş hesabı oluşturuldu ve etkinleştirildi.
-                </p>
-              )}
-
-              <OneTimeCredentials
-                schoolCode={resetResult.schoolCode}
-                username={resetResult.username}
-                temporaryPassword={resetResult.temporaryPassword}
-                onClose={closeResetModal}
-              />
-            </div>
-          )}
-        </ModalDialog>
-      )}
-
       {reprintConfirm && (
         <ModalDialog
           labelledBy="reprint-card-code-modal-title"
           onClose={closeReprintModal}
           busy={issuingCardCodesPdf}
-          returnFocusRef={
-            reprintConfirm.returnToMenu ? menuButtonRef : issueActionButtonRef
-          }
+          returnFocusRef={issueActionButtonRef}
           testId="reprint-confirm-modal"
         >
           <div className="flex items-start justify-between gap-3">
@@ -1590,7 +1304,7 @@ export default function StudentsPage() {
               id="reprint-card-code-modal-title"
               className="text-base font-bold"
             >
-              Kart Kodunu Yenile ve Yeniden Bas
+              Kartı Yenile ve Yeniden Bas
             </h2>
             <button
               type="button"
@@ -1630,10 +1344,10 @@ export default function StudentsPage() {
               <span className="tabular-nums">
                 {reprintConfirm.alreadyIssuedCount}
               </span>{" "}
-              öğrencinin mevcut 6 haneli kart kodu zaten tanımlı. Yeniden basım
-              onaylandığında önceki 6 haneli kart kodları{" "}
-              <strong>anında geçersiz olacak</strong> ve yeni kart kodları içeren
-              A4 PDF dosyası indirilecektir.
+              öğrencinin geçerli bir kartı var. Yeniden basım onaylandığında önceki
+              kartların barkodu ve 6 haneli kart kodu{" "}
+              <strong>anında geçersiz olacak</strong> ve yeni kartları içeren A4
+              PDF dosyası indirilecektir.
             </div>
 
             <p
@@ -1662,7 +1376,6 @@ export default function StudentsPage() {
                   void executeIssueCardCodesPdf(
                     reprintConfirm.payload,
                     reprintConfirm.label,
-                    reprintConfirm.returnToMenu,
                   )
                 }
                 disabled={issuingCardCodesPdf}

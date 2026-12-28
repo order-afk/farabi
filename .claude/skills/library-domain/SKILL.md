@@ -50,4 +50,4 @@ Keep availability and physical condition strictly separate:
 - **`librarian`:** Catalog management, MEB Excel import/export, checkout/return, reservations, damage reports, inventory audits, and label printing.
 - **`student_assistant`:** Library club duty student (*Nöbetçi Öğrenci*) with **restricted** permissions: allowed to perform checkout, return, and inventory scans only; forbidden from deleting copies, editing `settings_json`, importing/exporting Excel, or managing user accounts.
 - **`teacher`:** Self-service catalog search, reservations, and up to 5 active loans.
-- **`student`:** Self-service catalog search, reservations, digital student card (`card_token`), and up to 3 active loans.
+- **`student`:** Read-only portal (books read, loans and reservations, popular books), and up to 3 active loans. Renewals and reservations are made at the desk.

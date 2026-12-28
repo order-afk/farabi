@@ -14,6 +14,16 @@ async function login(page: Page, username: string, viewport = DESKTOP) {
   await expect(page.getByTestId("login-submit")).toHaveCount(0);
 }
 
+/** The button that prints a new card for a synthetic student who has one, so that it asks first. */
+async function reprintButton(page: Page): Promise<Locator> {
+  await page.getByTestId("students-search").fill("SYN-1002");
+  await page.getByTestId("students-search").press("Enter");
+  const rows = page.getByTestId("students-table").locator("tbody tr");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("SYN-1002");
+  return rows.getByTestId("issue-card-btn");
+}
+
 const focusIsInside = (dialog: Locator) =>
   dialog.evaluate((el) => el.contains(document.activeElement));
 
@@ -145,15 +155,12 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
     await expect(page.getByTestId("shelves-feedback")).toHaveText("1 raf silindi.");
   });
 
-  test("student password reset, opened from a menu that closes", async ({ page }) => {
+  test("new card for a student who has one", async ({ page }) => {
     await login(page, "synthetic.librarian");
     await page.getByTestId("nav-students").click();
-    const actions = page.getByTestId("student-row-actions-btn").first();
-    await actions.click();
     await checkDialog(page, {
-      name: "Öğrenci Parolasını Sıfırla",
-      trigger: page.getByTestId("reset-password-btn"),
-      returnsTo: actions,
+      name: "Kartı Yenile ve Yeniden Bas",
+      trigger: await reprintButton(page),
     });
   });
 
@@ -192,18 +199,19 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
   }) => {
     await login(page, "synthetic.librarian");
     await page.getByTestId("nav-students").click();
-    await page.getByTestId("student-row-actions-btn").first().click();
-    await page.getByTestId("reset-password-btn").click();
+    await (await reprintButton(page)).click();
+    const confirm = page.getByTestId("confirm-reprint-card-code-btn");
+    await expect(confirm).toBeVisible();
 
     let answer = () => {};
     const held = new Promise<void>((resolve) => (answer = resolve));
-    await page.route("**/reset-password", async (route) => {
+    await page.route("**/cards/issue-pdf", async (route) => {
       await held;
       await route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
     });
-    const dialog = page.getByRole("dialog", { name: "Öğrenci Parolasını Sıfırla" });
-    await page.getByTestId("confirm-reset-password-btn").click();
-    await expect(page.getByTestId("confirm-reset-password-btn")).toBeDisabled();
+    const dialog = page.getByRole("dialog", { name: "Kartı Yenile ve Yeniden Bas" });
+    await confirm.click();
+    await expect(confirm).toBeDisabled();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
 

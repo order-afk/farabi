@@ -329,7 +329,7 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       [
         ["1001", "Zeynep Çağla Demir", "9", "A"],
         ["2026-101", "Mert Gökhan Şahin", "9", "A"],
-        ["2026101", "Elif İrem Aydın", "9", "A"], // Normalizes to same STD2026101 base -> deterministic collision suffix!
+        ["2026101", "Elif İrem Aydın", "9", "A"],
       ],
     );
     const { payload: p1, boundary: b1 } = buildMultipartPayload(
@@ -412,15 +412,12 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       .where(eq(students.schoolId, schoolAId));
 
     const stu1001 = afterIssue.find((s) => s.schoolNumber === "1001")!;
-    const stuHyphen = afterIssue.find((s) => s.schoolNumber === "2026-101")!;
-    const stuPlain = afterIssue.find((s) => s.schoolNumber === "2026101")!;
 
-    expect(stu1001.cardBarcode).toBe("STD1001");
-    expect(stuHyphen.cardBarcode).toMatch(/^STD[A-Z0-9]+$/);
-    expect(stuPlain.cardBarcode).toMatch(/^STD[A-Z0-9]+$/);
-    expect(stuHyphen.cardBarcode).not.toBe(stuPlain.cardBarcode);
+    expect(new Set(afterIssue.map((s) => s.cardBarcode)).size).toBe(3);
 
     for (const s of afterIssue) {
+      // Random, and nothing in it comes from the student's number.
+      expect(s.cardBarcode).toMatch(/^STD\d{12}$/);
       expect(s.cardCodeHash).toMatch(
         /^scrypt\$16384\$8\$1\$[0-9a-f]{32}\$[0-9a-f]{64}$/,
       );
@@ -489,7 +486,7 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
     expect(stu1001AfterPromote?.grade).toBe("10");
     expect(stu1001AfterPromote?.section).toBe("B");
     expect(stu1001AfterPromote?.cardCodeHash).toBe(originalHash1001);
-    expect(stu1001AfterPromote?.cardBarcode).toBe("STD1001");
+    expect(stu1001AfterPromote?.cardBarcode).toBe(stu1001.cardBarcode);
 
     // 4. Reprint without confirmReprint -> 409 CARD_CODE_REPRINT_CONFIRMATION_REQUIRED
     const reprintGuardRes = await app.inject({
@@ -536,14 +533,16 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       .from(students)
       .where(eq(students.id, stu1001.id));
     expect(rotatedRow?.cardCodeHash).not.toBe(originalHash1001);
-    expect(rotatedRow?.cardBarcode).toBe("STD1001");
+    const newBarcode = rotatedRow!.cardBarcode!;
+    expect(newBarcode).toMatch(/^STD\d{12}$/);
+    expect(newBarcode).not.toBe(stu1001.cardBarcode);
 
-    // 6. Circulation desk POST /api/v1/barcode/lookup by STD1001 (staff + student_assistant)
+    // 6. Circulation desk POST /api/v1/barcode/lookup by the new barcode (staff + student_assistant)
     const lookupLibRes = await app.inject({
       method: "POST",
       url: "/api/v1/barcode/lookup",
       headers: { authorization: `Bearer ${librarianTokenA}` },
-      payload: { code: "STD1001" },
+      payload: { code: newBarcode },
     });
     expect(lookupLibRes.statusCode).toBe(200);
     const lookupLib = lookupLibRes.json<BarcodeLookupResponse>();
@@ -558,7 +557,7 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       method: "POST",
       url: "/api/v1/barcode/lookup",
       headers: { authorization: `Bearer ${assistantTokenA}` },
-      payload: { code: "STD1001" },
+      payload: { code: newBarcode },
     });
     expect(lookupAsstRes.statusCode).toBe(200);
     expect(lookupAsstRes.json<BarcodeLookupResponse>().kind).toBe(
@@ -579,12 +578,12 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       expect(legacyCopy.copy?.assetNumber).toBe(stdCopyAssetA);
     }
 
-    // Tenant isolation: School B cannot resolve School A's STD1001
+    // Tenant isolation: School B cannot resolve School A's barcode
     const crossLookupRes = await app.inject({
       method: "POST",
       url: "/api/v1/barcode/lookup",
       headers: { authorization: `Bearer ${librarianTokenB}` },
-      payload: { code: "STD1001" },
+      payload: { code: newBarcode },
     });
     expect(crossLookupRes.statusCode).toBe(200);
     expect(crossLookupRes.json<BarcodeLookupResponse>().kind).toBe("ASSET_CODE");
@@ -686,6 +685,6 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
     const auditDump = JSON.stringify(recentAudits);
     expect(auditDump).not.toContain("Zeynep");
     expect(auditDump).not.toContain("1001");
-    expect(auditDump).not.toContain("STD1001");
+    expect(auditDump).not.toContain("STD");
   });
 });

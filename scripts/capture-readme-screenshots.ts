@@ -39,7 +39,9 @@ const DATABASE_URL =
 
 const SCHOOL_CODE = "DZC-FARABI-AL";
 const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
-const SYNTHETIC_STUDENT_USERNAME = "synthetic.student";
+const SYNTHETIC_STUDENT_NUMBER = "SYN-0901";
+const SYNTHETIC_STUDENT_CARD_CODE =
+  process.env.SEED_STUDENT_CARD_CODE?.trim() || "246810";
 const SYNTHETIC_DEV_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -616,64 +618,58 @@ async function enrichSyntheticDemoState(): Promise<void> {
     });
   }
 
-  // 5. Enrich synthetic student's personal reading hub (goal, currently reading, completed)
-  const studentToken = await apiLogin(SYNTHETIC_STUDENT_USERNAME);
-  const currentYear = new Date().getUTCFullYear();
-
-  await apiRequest("PUT", `/api/v1/reading/goals/${currentYear}`, {
-    token: studentToken,
-    body: { targetBooks: 18 },
+  // 5. The student portal is read-only: fill it with what the librarian does at the desk.
+  const studentsResp = await apiRequest<{
+    items: Array<{ id: string; schoolNumber: string }>;
+  }>("GET", `/api/v1/students?q=${SYNTHETIC_STUDENT_NUMBER}`, {
+    token: librarianToken,
   });
+  const studentId = studentsResp.items.find(
+    (s) => s.schoolNumber === SYNTHETIC_STUDENT_NUMBER,
+  )?.id;
+  if (!studentId) {
+    throw new Error(`Seeded student '${SYNTHETIC_STUDENT_NUMBER}' was not found.`);
+  }
 
-  const readingEntries: ReadonlyArray<{
-    title: string;
-    shelf: "currently_reading" | "read";
-    currentPage: number;
-    totalPages: number;
-    rating?: number;
-  }> = [
-    {
-      title: "Araba Sevdası",
-      shelf: "currently_reading",
-      currentPage: 164,
-      totalPages: 264,
-    },
-    {
-      title: "Sefiller",
-      shelf: "currently_reading",
-      currentPage: 118,
-      totalPages: 416,
-    },
-    {
-      title: "Yunus Emre Divanı (Seçmeler)",
-      shelf: "read",
-      currentPage: 192,
-      totalPages: 192,
-      rating: 5,
-    },
-    {
-      title: "Seçme Hikâyeler",
-      shelf: "read",
-      currentPage: 168,
-      totalPages: 168,
-      rating: 4,
-    },
-  ];
-
-  for (const entry of readingEntries) {
-    const materialId = materialIdByTitle.get(entry.title);
-    if (!materialId) {
+  // Okuduklarım: books lent and taken back, once per database.
+  const returnedLoans = await apiRequest<{
+    items: Array<{ assetNumber: string }>;
+  }>(
+    "GET",
+    `/api/v1/circulation/loans?status=returned&limit=100&studentId=${studentId}`,
+    { token: librarianToken },
+  );
+  const alreadyRead = new Set(returnedLoans.items.map((l) => l.assetNumber));
+  for (const assetNumber of ["FRB-000005", "FRB-000008", "FRB-000010", "FRB-000011"]) {
+    if (alreadyRead.has(assetNumber)) {
       continue;
     }
-    await apiRequest("POST", "/api/v1/reading/entries", {
-      token: studentToken,
-      body: {
-        schoolMaterialId: materialId,
-        shelf: entry.shelf,
-        currentPage: entry.currentPage,
-        totalPages: entry.totalPages,
-        ...(entry.rating !== undefined ? { rating: entry.rating } : {}),
-      },
+    await apiRequest("POST", "/api/v1/circulation/checkout", {
+      token: librarianToken,
+      body: { schoolNumber: SYNTHETIC_STUDENT_NUMBER, assetNumber },
+    });
+    await apiRequest("POST", "/api/v1/circulation/return", {
+      token: librarianToken,
+      body: { assetNumber, condition: "good" },
+    });
+  }
+
+  // Rezervasyon Durumum: a title whose only copy is lent to SYN-1002.
+  const reservedMaterialId = materialIdByTitle.get("Mai ve Siyah");
+  const reservations = await apiRequest<{
+    items: Array<{ schoolMaterialId: string; status: string }>;
+  }>("GET", `/api/v1/reservations?limit=100&studentId=${studentId}`, {
+    token: librarianToken,
+  });
+  const alreadyReserved = reservations.items.some(
+    (r) =>
+      r.schoolMaterialId === reservedMaterialId &&
+      (r.status === "waiting" || r.status === "ready"),
+  );
+  if (reservedMaterialId && !alreadyReserved) {
+    await apiRequest("POST", "/api/v1/reservations", {
+      token: librarianToken,
+      body: { schoolMaterialId: reservedMaterialId, studentId },
     });
   }
 }
@@ -705,15 +701,32 @@ async function setAppearance(
   await page.waitForTimeout(150);
 }
 
-async function uiLogin(page: Page, username: string): Promise<void> {
+async function uiLogin(
+  page: Page,
+  fillForm: () => Promise<void>,
+): Promise<void> {
   await page.goto(WEB_BASE_URL, { waitUntil: "networkidle" });
   await setAppearance(page, "paper", "terracotta");
-  await page.getByTestId("login-username").waitFor({ state: "visible" });
-  await page.getByTestId("login-username").fill(username);
-  await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+  await fillForm();
   await page.getByTestId("login-submit").click();
   await page.getByTestId("shell-school-name").first().waitFor({ state: "visible" });
   await waitForPageSettled(page);
+}
+
+async function uiLoginAsLibrarian(page: Page): Promise<void> {
+  await uiLogin(page, async () => {
+    await page.getByTestId("login-tab-staff").click();
+    await page.getByTestId("login-username").fill(SYNTHETIC_LIBRARIAN_USERNAME);
+    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+  });
+}
+
+async function uiLoginAsStudent(page: Page): Promise<void> {
+  await uiLogin(page, async () => {
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill(SYNTHETIC_STUDENT_NUMBER);
+    await page.getByTestId("login-card-code").fill(SYNTHETIC_STUDENT_CARD_CODE);
+  });
 }
 
 async function captureThemeComparison(
@@ -921,6 +934,9 @@ async function captureSocialPreview(
   outputPath: string,
 ): Promise<void> {
   const deskB64 = (await readFile(deskPngPath)).toString("base64");
+  const { version } = JSON.parse(
+    await readFile(path.join(REPO_ROOT, "package.json"), "utf8"),
+  ) as { version: string };
   const context = await browser.newContext({
     viewport: { width: 1280, height: 640 },
     deviceScaleFactor: 1,
@@ -1146,7 +1162,7 @@ async function captureSocialPreview(
 
     <div class="foot">
       <span>github.com/order-afk/Farabi</span>
-      <span class="version-badge">v2.3.0 · GNU AGPL v3</span>
+      <span class="version-badge">v${version} · GNU AGPL v3</span>
     </div>
   </section>
 
@@ -1187,13 +1203,13 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   });
   const staffPage = await staffContext.newPage();
 
-  await uiLogin(staffPage, SYNTHETIC_LIBRARIAN_USERNAME);
+  await uiLoginAsLibrarian(staffPage);
 
-  // 1. Circulation Desk: select synthetic student SYN-0901 and check out FRB-000006 live
+  // 1. Circulation Desk: select the synthetic student and check out FRB-000006 live
   //    so the desk shows both active student state and a real completed checkout row.
   await staffPage.getByTestId("nav-circulation").click();
   await staffPage.getByTestId("desk-student-input").waitFor({ state: "visible" });
-  await staffPage.getByTestId("desk-student-input").fill("SYN-0901");
+  await staffPage.getByTestId("desk-student-input").fill(SYNTHETIC_STUDENT_NUMBER);
   await staffPage.getByTestId("desk-select-student-submit").click();
   await staffPage.getByTestId("desk-selected-student").waitFor({ state: "visible" });
   await staffPage.getByTestId("desk-copy-input").fill("FRB-000006");
@@ -1271,7 +1287,7 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   });
   await setAppearance(kioskPage, "paper", "terracotta");
 
-  // Wait for both v2.3.0 KioskShelfView headings to render with items
+  // Wait for both KioskShelfView headings to render with items
   await kioskPage
     .getByTestId("kiosk-shelf-available")
     .getByRole("heading", { name: "Bu Rafta Mevcut" })
@@ -1292,7 +1308,7 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   await kioskContext.close();
 
   // -------------------------------------------------------------------------
-  // 3a. Student Reading Home (1366x768, Paper + Tile)
+  // 3a. Student portal, "Okuduklarım" (1366x768, Paper + Tile)
   // -------------------------------------------------------------------------
   const studentDesktopContext = await browser.newContext({
     viewport: DESKTOP_VIEWPORT,
@@ -1301,26 +1317,24 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   });
   const studentDesktopPage = await studentDesktopContext.newPage();
 
-  await uiLogin(studentDesktopPage, SYNTHETIC_STUDENT_USERNAME);
+  await uiLoginAsStudent(studentDesktopPage);
+  await studentDesktopPage.getByTestId("nav-read-books").click();
   await studentDesktopPage
-    .getByTestId("student-reading-home")
-    .waitFor({ state: "visible" });
-  await studentDesktopPage
-    .getByTestId("reading-annual-goal-card")
+    .getByTestId("student-read-books-list")
     .waitFor({ state: "visible" });
   await waitForPageSettled(studentDesktopPage);
 
-  const studentHomePath = path.join(ASSETS_DIR, "student-reading-home.png");
+  const readBooksPath = path.join(ASSETS_DIR, "student-read-books.png");
   await studentDesktopPage.screenshot({
-    path: studentHomePath,
+    path: readBooksPath,
     type: "png",
     animations: "disabled",
   });
-  generated.push(studentHomePath);
+  generated.push(readBooksPath);
   await studentDesktopContext.close();
 
   // -------------------------------------------------------------------------
-  // 3b. Student Digital Library Card (Mobile 390x844, Paper + Tile)
+  // 3b. Student portal, "Ödünç & Rezervasyonlarım" (Mobile 390x844, Paper + Tile)
   // -------------------------------------------------------------------------
   const studentMobileContext = await browser.newContext({
     viewport: MOBILE_VIEWPORT,
@@ -1331,20 +1345,23 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   });
   const studentMobilePage = await studentMobileContext.newPage();
 
-  await uiLogin(studentMobilePage, SYNTHETIC_STUDENT_USERNAME);
-  await studentMobilePage.getByTestId("bottom-nav-my-card").click();
+  await uiLoginAsStudent(studentMobilePage);
+  await studentMobilePage.getByTestId("bottom-nav-my-loans").click();
   await studentMobilePage
-    .getByTestId("digital-card-active")
+    .getByTestId("student-loans-list")
+    .waitFor({ state: "visible" });
+  await studentMobilePage
+    .getByTestId("student-reservations-list")
     .waitFor({ state: "visible" });
   await waitForPageSettled(studentMobilePage);
 
-  const studentCardPath = path.join(ASSETS_DIR, "student-card-mobile.png");
+  const studentLoansPath = path.join(ASSETS_DIR, "student-loans-mobile.png");
   await studentMobilePage.screenshot({
-    path: studentCardPath,
+    path: studentLoansPath,
     type: "png",
     animations: "disabled",
   });
-  generated.push(studentCardPath);
+  generated.push(studentLoansPath);
   await studentMobileContext.close();
 
   // -------------------------------------------------------------------------

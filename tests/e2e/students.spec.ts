@@ -53,25 +53,34 @@ test.describe("FARABİ Student Registry & Digital Library Card E2E", () => {
     await expect(studentRow).toContainText(fullName);
     await expect(studentRow).toContainText("Kart Yok / İptal");
 
-    // 4. Issue library card and verify Aktif Kart badge + banner
-    await studentRow.getByTestId("issue-card-btn").click();
-    await expect(page.getByTestId("card-issued-banner")).toContainText(fullName);
-    await expect(studentRow).toContainText("Aktif Kart");
-
-    // 5. Download single-student card PDF from banner
+    // 4. Print the card: a PDF with barcode and login code
     const pdfDownloadPromise = page.waitForEvent("download");
-    await page.getByTestId("banner-download-card-pdf-btn").click();
+    await expect(studentRow.getByTestId("issue-card-btn")).toHaveText("Kart Bas");
+    await studentRow.getByTestId("issue-card-btn").click();
     const pdfDownload = await pdfDownloadPromise;
     expect(pdfDownload.suggestedFilename()).toMatch(/\.pdf$/i);
+    await expect(studentRow).toContainText("Aktif Kart");
+    await expect(
+      studentRow.getByTestId("student-card-barcode-badge"),
+    ).toContainText(/STD\d{12}/);
 
-    // 6. Revoke card via row İşlemler menu and verify status reverts to Kart Yok / İptal
+    // 5. Students have no password, so the menu offers no reset
     await studentRow.getByTestId("student-row-actions-btn").click();
-    await expect(page.getByTestId("student-row-actions-menu")).toBeVisible();
+    const menu = page.getByTestId("student-row-actions-menu");
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "Kartı İptal Et",
+      "Düzenle / Pasife Al",
+    ]);
+
+    // 6. Cancel the card and verify status reverts to Kart Yok / İptal
     await page.getByTestId("revoke-card-btn").click();
     await expect(page.getByTestId("students-status")).toContainText(
       "iptal edildi",
     );
     await expect(studentRow).toContainText("Kart Yok / İptal");
+    await expect(
+      studentRow.getByTestId("student-card-barcode-badge"),
+    ).toHaveCount(0);
 
     // 7. RBAC check: student_assistant must NOT see Öğrenciler tab
     await page.getByTestId("logout-button").click();

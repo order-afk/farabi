@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildStudentCardBarcodeBase,
   isBookBarcode,
   isbn10ToIsbn13,
   isStudentBarcodePayload,
@@ -212,13 +211,5 @@ describe("STD student card barcode helpers", () => {
     expect(isStudentBarcodePayload("STD-1001")).toBe(false);
     expect(isStudentBarcodePayload("FRB-000001")).toBe(false);
     expect(isStudentBarcodePayload("frb_card_1234567890123456")).toBe(false);
-  });
-
-  it("builds strictly uppercase ASCII alphanumeric STD base payloads without hyphens or diacritics", () => {
-    expect(buildStudentCardBarcodeBase("1001")).toBe("STD1001");
-    expect(buildStudentCardBarcodeBase("SYN-0901")).toBe("STDSYN0901");
-    expect(buildStudentCardBarcodeBase("2026-İçğŞ-04")).toBe("STD2026ICGS04");
-    expect(buildStudentCardBarcodeBase("---")).toBe("STD0");
-    expect(buildStudentCardBarcodeBase("2026-101")).toMatch(/^STD[A-Z0-9]+$/);
   });
 });
