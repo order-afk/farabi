@@ -261,6 +261,125 @@ export const studentCardsPdfQuerySchema = z.object({
 
 export type StudentCardsPdfQuery = z.infer<typeof studentCardsPdfQuerySchema>;
 
+export const STUDENT_CARD_ISSUE_PDF_MODES = [
+  "unissued",
+  "class",
+  "selected",
+] as const;
+
+export type StudentCardIssuePdfMode =
+  (typeof STUDENT_CARD_ISSUE_PDF_MODES)[number];
+
+export const issueStudentCardsPdfRequestSchema = z
+  .object({
+    mode: z.enum(STUDENT_CARD_ISSUE_PDF_MODES, {
+      error: "Kart basım modu 'unissued', 'class' veya 'selected' olmalıdır.",
+    }),
+    studentIds: z
+      .array(
+        z
+          .string({ error: "Öğrenci kimliği metin olmalıdır." })
+          .uuid("Geçersiz öğrenci kimliği."),
+      )
+      .max(
+        STUDENT_CARDS_PDF_MAX_CARDS,
+        `Tek seferde en fazla ${STUDENT_CARDS_PDF_MAX_CARDS} öğrenci kartı yazdırılabilir.`,
+      )
+      .optional(),
+    grade: z.preprocess(
+      preprocessOptionalTrimmedString,
+      z
+        .string({ error: "Sınıf filtresi metin olmalıdır." })
+        .max(16, "Sınıf filtresi en fazla 16 karakter olabilir.")
+        .optional(),
+    ),
+    section: z.preprocess(
+      preprocessOptionalTrimmedString,
+      z
+        .string({ error: "Şube filtresi metin olmalıdır." })
+        .max(16, "Şube filtresi en fazla 16 karakter olabilir.")
+        .optional(),
+    ),
+    gradeSection: z.preprocess(
+      preprocessOptionalTrimmedString,
+      z
+        .string({ error: "Sınıf / Şube filtresi metin olmalıdır." })
+        .max(40, "Sınıf / Şube filtresi en fazla 40 karakter olabilir.")
+        .optional(),
+    ),
+    confirmReprint: z.boolean().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.mode === "selected" &&
+      (!data.studentIds || data.studentIds.length === 0)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["studentIds"],
+        message: "Seçili öğrenciler için en az bir öğrenci seçilmelidir.",
+      });
+    }
+    if (data.mode === "class" && !data.gradeSection && !data.grade) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["gradeSection"],
+        message: "Sınıf kart basımı için sınıf veya sınıf/şube seçilmelidir.",
+      });
+    }
+  });
+
+export type IssueStudentCardsPdfRequest = z.input<
+  typeof issueStudentCardsPdfRequestSchema
+>;
+export type IssueStudentCardsPdfParsed = z.infer<
+  typeof issueStudentCardsPdfRequestSchema
+>;
+
+export const bulkDeactivateStudentsRequestSchema = z
+  .object({
+    grade: z.preprocess(
+      preprocessOptionalTrimmedString,
+      z
+        .string({ error: "Sınıf bilgisi metin olmalıdır." })
+        .max(16, "Sınıf bilgisi en fazla 16 karakter olabilir.")
+        .optional(),
+    ),
+    section: z.preprocess(
+      preprocessOptionalTrimmedString,
+      z
+        .string({ error: "Şube bilgisi metin olmalıdır." })
+        .max(16, "Şube bilgisi en fazla 16 karakter olabilir.")
+        .optional(),
+    ),
+    gradeSection: z.preprocess(
+      preprocessOptionalTrimmedString,
+      z
+        .string({ error: "Sınıf / Şube bilgisi metin olmalıdır." })
+        .max(40, "Sınıf / Şube bilgisi en fazla 40 karakter olabilir.")
+        .optional(),
+    ),
+  })
+  .refine((d) => Boolean(d.gradeSection) || Boolean(d.grade), {
+    message: "Toplu pasife alma için sınıf veya sınıf/şube seçilmelidir.",
+  });
+
+export type BulkDeactivateStudentsRequest = z.infer<
+  typeof bulkDeactivateStudentsRequestSchema
+>;
+
+export const bulkDeactivateStudentsResponseSchema = z.object({
+  deactivatedCount: z.number().int().min(0),
+  revokedCardsCount: z.number().int().min(0),
+  cancelledReservationsCount: z.number().int().min(0),
+  grade: z.string(),
+  section: z.string().nullable(),
+});
+
+export type BulkDeactivateStudentsResponse = z.infer<
+  typeof bulkDeactivateStudentsResponseSchema
+>;
+
 // ============================================================================
 // Response DTO Schemas
 // ============================================================================
@@ -284,6 +403,9 @@ export const studentDetailDtoSchema = z.object({
   isActive: z.boolean(),
   activeLoanCount: z.number().int().min(0),
   activeCard: libraryCardSummaryDtoSchema.nullable(),
+  hasCardCode: z.boolean().default(false),
+  cardCodeIssuedAt: z.string().nullable().default(null),
+  cardBarcode: z.string().nullable().default(null),
 });
 
 export type StudentDetailDto = z.infer<typeof studentDetailDtoSchema>;

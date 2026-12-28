@@ -89,6 +89,10 @@ export function classifyScannedBarcode(raw: string): ClassifiedScannedBarcode {
     return { value, kind: "student_card" };
   }
 
+  if (/^STD[A-Z0-9]{1,29}$/i.test(value)) {
+    return { value: value.toUpperCase(), kind: "student_card" };
+  }
+
   if (value.startsWith("FRB-")) {
     return { value, kind: "copy_barcode" };
   }

@@ -185,6 +185,11 @@ export const students = pgTable(
     grade: text("grade").notNull(),
     section: text("section").notNull(),
     isActive: boolean("is_active").notNull().default(true),
+    /** Salted scrypt hash of the 6-digit student card code (PIN); never plaintext. */
+    cardCodeHash: text("card_code_hash"),
+    cardCodeIssuedAt: timestamp("card_code_issued_at", { withTimezone: true }),
+    /** Turkish-Q USB scanner safe uppercase ASCII alphanumeric barcode (e.g. STD1001). */
+    cardBarcode: text("card_barcode"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -197,6 +202,17 @@ export const students = pgTable(
     unique("students_school_id_school_number_unique").on(
       t.schoolId,
       t.schoolNumber,
+    ),
+    uniqueIndex("students_school_card_barcode_uidx")
+      .on(t.schoolId, t.cardBarcode)
+      .where(sql`${t.cardBarcode} IS NOT NULL`),
+    check(
+      "students_card_barcode_alnum_chk",
+      sql`${t.cardBarcode} IS NULL OR ${t.cardBarcode} ~ '^[A-Z0-9]+$'`,
+    ),
+    check(
+      "students_card_code_hash_issued_chk",
+      sql`(${t.cardCodeHash} IS NULL) = (${t.cardCodeIssuedAt} IS NULL)`,
     ),
     index("students_school_id_idx").on(t.schoolId),
   ],

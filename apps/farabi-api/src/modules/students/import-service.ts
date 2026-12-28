@@ -5,9 +5,11 @@ import {
   STUDENT_IMPORT_HEADERS,
   STUDENT_IMPORT_MAX_ROWS,
   formatGradeSection,
+  hasFormulaInjectionPrefix,
   joinFullName,
   normalizeStudentImportCell,
   parseGradeSection,
+  splitFullName,
   studentImportRowSchema,
   validateStudentImportHeaders,
   type StudentImportCommitParsed,
@@ -82,6 +84,7 @@ interface RawStudentRow {
   firstName: string;
   lastName: string;
   gradeSection: string;
+  extraErrors: string[];
 }
 
 export async function previewStudentImportWorkbook(
@@ -111,7 +114,7 @@ export async function previewStudentImportWorkbook(
   const headerRow = sheetRows[0] ?? [];
   const rawHeaders = headerRow.map((cell) => extractCellText(cell));
 
-  // Strict KVKK 4-column allowlist check BEFORE touching any data rows or the DB.
+  // Strict KVKK allowlist check BEFORE touching any data rows or the DB.
   const headerCheck = validateStudentImportHeaders(rawHeaders);
   if (!headerCheck.ok) {
     throw new AppError(400, headerCheck.code, headerCheck.message);
@@ -123,15 +126,69 @@ export async function previewStudentImportWorkbook(
   for (let idx = 1; idx < sheetRows.length; idx += 1) {
     const row = sheetRows[idx] ?? [];
     const schoolNumber = extractCellText(row[columnMap.schoolNumber]);
-    const firstName = extractCellText(row[columnMap.firstName]);
-    const lastName = extractCellText(row[columnMap.lastName]);
-    const gradeSection = extractCellText(row[columnMap.gradeSection]);
+    const extraErrors: string[] = [];
+
+    let firstName: string;
+    let lastName: string;
+    let isNameBlank: boolean;
+
+    if (columnMap.fullName !== undefined) {
+      const rawFullName = extractCellText(row[columnMap.fullName]);
+      isNameBlank = rawFullName.trim() === "";
+      if (hasFormulaInjectionPrefix(rawFullName)) {
+        firstName = rawFullName;
+        lastName = "";
+        extraErrors.push(
+          "Ad Soyad güvenlik nedeniyle formül karakteri ile başlayamaz.",
+        );
+      } else {
+        const split = splitFullName(rawFullName);
+        firstName = split.firstName;
+        lastName = split.lastName;
+        if (!isNameBlank && lastName.length === 0) {
+          extraErrors.push("Ad Soyad alanında hem ad hem soyad bulunmalıdır.");
+        }
+      }
+    } else {
+      firstName = extractCellText(row[columnMap.firstName!]);
+      lastName = extractCellText(row[columnMap.lastName!]);
+      isNameBlank = firstName.trim() === "" && lastName.trim() === "";
+    }
+
+    let gradeSection: string;
+    let isClassBlank: boolean;
+
+    if (columnMap.gradeSection !== undefined) {
+      gradeSection = extractCellText(row[columnMap.gradeSection]);
+      isClassBlank = gradeSection.trim() === "";
+    } else {
+      const rawGrade = extractCellText(row[columnMap.grade!]);
+      const rawSection = extractCellText(row[columnMap.section!]);
+      isClassBlank = rawGrade.trim() === "" && rawSection.trim() === "";
+      if (
+        hasFormulaInjectionPrefix(rawGrade) ||
+        hasFormulaInjectionPrefix(rawSection)
+      ) {
+        gradeSection = `${rawGrade}/${rawSection}`;
+        extraErrors.push(
+          "Sınıf / Şube güvenlik nedeniyle formül karakteri ile başlayamaz.",
+        );
+      } else {
+        const cleanGrade = normalizeStudentImportCell(rawGrade);
+        const cleanSection = normalizeStudentImportCell(rawSection);
+        if (cleanGrade && cleanSection) {
+          gradeSection = formatGradeSection(
+            cleanGrade,
+            cleanSection.toLocaleUpperCase("tr-TR"),
+          );
+        } else {
+          gradeSection = cleanGrade || cleanSection;
+        }
+      }
+    }
 
     const isBlankRow =
-      schoolNumber.trim() === "" &&
-      firstName.trim() === "" &&
-      lastName.trim() === "" &&
-      gradeSection.trim() === "";
+      schoolNumber.trim() === "" && isNameBlank && isClassBlank;
 
     if (isBlankRow) {
       continue;
@@ -143,6 +200,7 @@ export async function previewStudentImportWorkbook(
       firstName,
       lastName,
       gradeSection,
+      extraErrors,
     });
 
     if (rawRows.length > STUDENT_IMPORT_MAX_ROWS) {
@@ -174,11 +232,15 @@ export async function previewStudentImportWorkbook(
       gradeSection: raw.gradeSection,
     });
 
-    if (!parsed.success) {
+    if (raw.extraErrors.length > 0 || !parsed.success) {
+      const schemaMessages = parsed.success
+        ? []
+        : parsed.error.issues.map((issue) => issue.message);
+      const uniqueMessages = [...new Set([...raw.extraErrors, ...schemaMessages])];
       return {
         raw,
         valid: false as const,
-        messages: parsed.error.issues.map((issue) => issue.message),
+        messages: uniqueMessages,
       };
     }
 

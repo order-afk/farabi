@@ -5,7 +5,10 @@
  * sequences and integer-pixel SVG bar rectangles for offline rendering.
  */
 
+export const CODE128_CODE_C = 99;
+export const CODE128_CODE_B = 100;
 export const CODE128_START_B = 104;
+export const CODE128_START_C = 105;
 export const CODE128_STOP = 106;
 export const CODE128_DEFAULT_QUIET_ZONE_MODULES = 10;
 
@@ -147,6 +150,8 @@ export interface Code128BResult {
   bars: readonly Code128Bar[];
 }
 
+export type Code128Result = Code128BResult;
+
 function assertPrintableAscii(value: string): void {
   if (value.length === 0) {
     throw new Error("Code 128B barkod değeri boş olamaz.");
@@ -162,28 +167,32 @@ function assertPrintableAscii(value: string): void {
   }
 }
 
-/**
- * Encodes a non-empty printable ASCII string using ISO/IEC 15417 Code 128B.
- */
-export function encodeCode128B(
-  value: string,
-  quietZoneModules: number = CODE128_DEFAULT_QUIET_ZONE_MODULES,
-): Code128BResult {
-  assertPrintableAscii(value);
+function isAsciiDigit(value: string, index: number): boolean {
+  const code = value.charCodeAt(index);
+  return code >= 48 && code <= 57;
+}
 
+function countConsecutiveDigits(value: string, start: number): number {
+  let count = 0;
+  while (start + count < value.length && isAsciiDigit(value, start + count)) {
+    count += 1;
+  }
+  return count;
+}
+
+function buildCode128Result(
+  rawCodeValues: readonly number[],
+  quietZoneModules: number,
+): Code128Result {
   const normalizedQuietZone = Math.max(
     CODE128_DEFAULT_QUIET_ZONE_MODULES,
     Math.floor(quietZoneModules),
   );
 
-  const codeValues: number[] = [CODE128_START_B];
-  let weightedSum = CODE128_START_B;
-
-  for (let i = 0; i < value.length; i += 1) {
-    const codeValue = value.charCodeAt(i) - 32;
-    const position = i + 1;
-    codeValues.push(codeValue);
-    weightedSum += codeValue * position;
+  const codeValues = [...rawCodeValues];
+  let weightedSum = codeValues[0]!;
+  for (let pos = 1; pos < codeValues.length; pos += 1) {
+    weightedSum += codeValues[pos]! * pos;
   }
 
   const checksum = weightedSum % 103;
@@ -219,4 +228,93 @@ export function encodeCode128B(
     codeValues,
     bars,
   };
+}
+
+/**
+ * Encodes a non-empty printable ASCII string using ISO/IEC 15417 Code 128B.
+ */
+export function encodeCode128B(
+  value: string,
+  quietZoneModules: number = CODE128_DEFAULT_QUIET_ZONE_MODULES,
+): Code128BResult {
+  assertPrintableAscii(value);
+
+  const codeValues: number[] = [CODE128_START_B];
+  for (let i = 0; i < value.length; i += 1) {
+    codeValues.push(value.charCodeAt(i) - 32);
+  }
+
+  return buildCode128Result(codeValues, quietZoneModules);
+}
+
+/**
+ * Encodes a non-empty even-length ASCII digit string strictly using Code 128 Set C.
+ */
+export function encodeCode128C(
+  digits: string,
+  quietZoneModules: number = CODE128_DEFAULT_QUIET_ZONE_MODULES,
+): Code128Result {
+  if (digits.length === 0 || digits.length % 2 !== 0 || !/^\d+$/.test(digits)) {
+    throw new Error(
+      "Code 128C yalnızca çift uzunluklu ve boş olmayan rakam dizilerini destekler.",
+    );
+  }
+
+  const codeValues: number[] = [CODE128_START_C];
+  for (let i = 0; i < digits.length; i += 2) {
+    codeValues.push(Number(digits.slice(i, i + 2)));
+  }
+
+  return buildCode128Result(codeValues, quietZoneModules);
+}
+
+/**
+ * Encodes a non-empty printable ASCII string using ISO/IEC 15417 Code 128 with
+ * automatic Set B / Set C switching for compact numeric runs (e.g. `STD1001`).
+ */
+export function encodeCode128(
+  value: string,
+  quietZoneModules: number = CODE128_DEFAULT_QUIET_ZONE_MODULES,
+): Code128Result {
+  assertPrintableAscii(value);
+
+  const leadingDigits = countConsecutiveDigits(value, 0);
+  let mode: "B" | "C" =
+    (value.length === 2 && leadingDigits === 2) || leadingDigits >= 4
+      ? "C"
+      : "B";
+
+  const codeValues: number[] = [
+    mode === "C" ? CODE128_START_C : CODE128_START_B,
+  ];
+
+  let i = 0;
+  while (i < value.length) {
+    if (mode === "C") {
+      if (i + 2 <= value.length && isAsciiDigit(value, i) && isAsciiDigit(value, i + 1)) {
+        codeValues.push(Number(value.slice(i, i + 2)));
+        i += 2;
+      } else {
+        codeValues.push(CODE128_CODE_B);
+        mode = "B";
+      }
+      continue;
+    }
+
+    const digitRun = countConsecutiveDigits(value, i);
+    const reachesEnd = i + digitRun === value.length;
+    if (
+      (reachesEnd && digitRun >= 4 && digitRun % 2 === 0) ||
+      (!reachesEnd && digitRun >= 6 && digitRun % 2 === 0)
+    ) {
+      codeValues.push(CODE128_CODE_C);
+      mode = "C";
+      continue;
+    }
+
+    codeValues.push(value.charCodeAt(i) - 32);
+    i += 1;
+  }
+
+  return buildCode128Result(codeValues, quietZoneModules);
 }

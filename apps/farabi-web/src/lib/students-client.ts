@@ -1,4 +1,5 @@
 import {
+  bulkDeactivateStudentsResponseSchema,
   issuedCardResponseSchema,
   myLibraryCardResponseSchema,
   paginatedStudentsResponseSchema,
@@ -8,7 +9,10 @@ import {
   studentImportPreviewResponseSchema,
   studentPasswordResetResponseSchema,
   studentProfileResponseSchema,
+  type BulkDeactivateStudentsRequest,
+  type BulkDeactivateStudentsResponse,
   type CreateStudentInput,
+  type IssueStudentCardsPdfRequest,
   type IssuedCardResponse,
   type MyLibraryCardResponse,
   type PaginatedStudentsResponse,
@@ -238,4 +242,47 @@ export function resetStudentPassword(
     { method: "POST" },
   );
 }
+
+/**
+ * Transactionally issues or rotates 6-digit student card codes and downloads the A4 2×5
+ * vector Code 128 PDF blob directly.
+ */
+export async function issueAndDownloadStudentCardsPdf(
+  input: IssueStudentCardsPdfRequest,
+): Promise<DownloadedFile> {
+  const res = await authorizedFetch("/api/v1/students/cards/issue-pdf", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw await extractError(
+      res,
+      "Öğrenci kütüphane kartı PDF dosyası oluşturulamadı.",
+    );
+  }
+  const blob = await res.blob();
+  const filename = parseContentDispositionFilename(
+    res.headers.get("content-disposition"),
+    "farabi-ogrenci-kart-kodlari.pdf",
+  );
+  return { blob, filename };
+}
+
+/**
+ * Single-transaction bulk deactivation by class or grade/section.
+ */
+export function bulkDeactivateStudents(
+  input: BulkDeactivateStudentsRequest,
+): Promise<BulkDeactivateStudentsResponse> {
+  return requestJson(
+    "/api/v1/students/bulk-deactivate",
+    bulkDeactivateStudentsResponseSchema,
+    "Sınıf toplu pasife alma işlemi tamamlanamadı.",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
 

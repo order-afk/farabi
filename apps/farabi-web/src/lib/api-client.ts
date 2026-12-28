@@ -10,12 +10,19 @@ export interface ParseableSchema<T> {
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly details?: unknown;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+  ) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -31,6 +38,7 @@ export async function extractError(
         res.status,
         parsed.data.error.code,
         parsed.data.error.message,
+        parsed.data.error.details,
       );
     }
   } catch {

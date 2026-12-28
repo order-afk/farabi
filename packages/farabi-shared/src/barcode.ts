@@ -223,3 +223,61 @@ export function isBookBarcode(rawInput: string): boolean {
 export function isValidAssetCode(value: string): boolean {
   return parseBarcode(value).kind === "ASSET_CODE";
 }
+
+const STUDENT_BARCODE_RE = /^STD[A-Z0-9]{1,29}$/;
+
+/**
+ * Returns true if the scanned value matches the Turkish-Q USB scanner safe
+ * uppercase ASCII alphanumeric student card barcode format (`STD...`).
+ */
+export function isStudentBarcodePayload(rawInput: string): boolean {
+  const cleaned = rawInput.replace(INVISIBLE_AND_WHITESPACE_RE, "").toUpperCase();
+  return STUDENT_BARCODE_RE.test(cleaned);
+}
+
+/**
+ * Normalizes a student card barcode input to its trimmed uppercase ASCII form.
+ */
+export function normalizeStudentBarcodeInput(rawInput: string): string {
+  return rawInput.replace(INVISIBLE_AND_WHITESPACE_RE, "").toUpperCase();
+}
+
+const TURKISH_ASCII_MAP: Readonly<Record<string, string>> = {
+  Ç: "C",
+  ç: "C",
+  Ğ: "G",
+  ğ: "G",
+  İ: "I",
+  I: "I",
+  ı: "I",
+  i: "I",
+  Ö: "O",
+  ö: "O",
+  Ş: "S",
+  ş: "S",
+  Ü: "U",
+  ü: "U",
+};
+
+/**
+ * Builds the canonical strictly uppercase ASCII alphanumeric base barcode payload
+ * (`STD` + sanitized school number, max 24 chars to leave room for collision suffixes).
+ * Safe on Turkish-Q USB laser barcode scanners (no `-`, `_`, `*`, or diacritics).
+ */
+export function buildStudentCardBarcodeBase(schoolNumber: string): string {
+  let alnum = "";
+  for (let i = 0; i < schoolNumber.length; i += 1) {
+    const ch = schoolNumber[i]!;
+    const mapped = TURKISH_ASCII_MAP[ch] ?? ch.toUpperCase();
+    const code = mapped.charCodeAt(0);
+    if ((code >= 65 && code <= 90) || (code >= 48 && code <= 57)) {
+      alnum += mapped;
+      if (alnum.length >= 21) {
+        break;
+      }
+    }
+  }
+  const body = alnum.length > 0 ? alnum : "0";
+  return `STD${body}`;
+}
+
