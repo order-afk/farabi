@@ -75,6 +75,7 @@ test("a librarian corrects a title, and scans the ISBN it lacked", async ({ page
   await page.getByTestId("nav-catalog").click();
   await page.getByTestId("catalog-search").fill(`Hatalı Kitap ${runId}`);
   await page.getByTestId("catalog-search-submit").click();
+  await expect(page.getByTestId("material-detail-button")).toHaveCount(1);
   await page.getByTestId("material-detail-button").click();
   await expect(page.getByText("Yazar belirtilmemiş")).toBeVisible();
   await expect(page.getByText(ISBN)).toBeVisible();

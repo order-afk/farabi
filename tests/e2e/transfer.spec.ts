@@ -175,6 +175,7 @@ test.describe("FARABİ MEB 6-Column Excel & Offline Label PDF E2E", () => {
     await page.getByTestId("nav-catalog").click();
     await page.getByTestId("catalog-search").fill(`${runId} 111`);
     await page.getByTestId("catalog-search-submit").click();
+    await expect(page.getByTestId("material-detail-button")).toHaveCount(1);
     await expect(page.getByText("Yazar belirtilmemiş")).toBeVisible();
   });
 
