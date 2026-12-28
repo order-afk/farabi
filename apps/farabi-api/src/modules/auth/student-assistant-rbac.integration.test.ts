@@ -20,6 +20,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 
 const SEED_PASSWORD = process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -205,8 +206,12 @@ describe("student_assistant least privilege (PostgreSQL 16)", () => {
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [schoolId, otherSchoolId]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("returns 403 on every registered route outside checkout, return, scan and own account", async () => {

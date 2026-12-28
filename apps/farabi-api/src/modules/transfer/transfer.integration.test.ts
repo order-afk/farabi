@@ -20,6 +20,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
 import { loginStudentByCard } from "../auth/student-login.test-util";
 import { sanitizeExcelFormulaCell } from "../meb-transfer/service";
@@ -232,8 +233,12 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [schoolBId]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("enforces strict RBAC (403) for student, teacher, and student_assistant", async () => {

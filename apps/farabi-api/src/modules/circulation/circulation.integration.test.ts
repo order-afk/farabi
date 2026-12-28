@@ -22,6 +22,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
@@ -415,11 +416,11 @@ describe("Circulation & FIFO Reservation Engine against PostgreSQL 16", () => {
   });
 
   afterAll(async () => {
-    if (app) {
-      await app.close();
-    }
-    if (pool) {
-      await pool.end();
+    try {
+      await app?.close();
+      await deleteTestSchools(db, [schoolAId, schoolBId]);
+    } finally {
+      await pool?.end();
     }
   });
 

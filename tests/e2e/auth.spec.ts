@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, test, type Page } from "./fixtures";
 import {
   DEFAULT_E2E_PASSWORD,
   DEFAULT_STUDENT_CARD_CODE,
@@ -12,11 +12,27 @@ const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
 const SYNTHETIC_ASSISTANT_USERNAME = "synthetic.student.assistant";
 const SYNTHETIC_TEACHER_USERNAME = "synthetic.teacher";
 
+const PILOT_SCHOOL = { code: "DZC-FARABI-AL", name: "Farabi Anadolu Lisesi" };
+const SECOND_SCHOOL = { code: "SYN-IKINCI-AL", name: "Sentetik İkinci Lise" };
+
+/** Opens the login page of a server with these schools, whichever ones the test database holds. */
+async function openLoginWithSchools(
+  page: Page,
+  schools: { code: string; name: string }[],
+): Promise<void> {
+  await page.route("**/api/v1/auth/schools", (route) =>
+    route.fulfill({ json: { schools } }),
+  );
+  const answered = page.waitForResponse("**/api/v1/auth/schools");
+  await page.goto("/");
+  await (await answered).finished();
+}
+
 test.describe("FARABİ 3-Tab Authentication & Session Lifecycle E2E", () => {
   test("supports keyboard navigation across 3 login tabs (Görevli, Öğretmen, Öğrenci)", async ({
     page,
   }) => {
-    await page.goto("/");
+    await openLoginWithSchools(page, [PILOT_SCHOOL]);
     await expect(
       page.getByRole("heading", { name: "FARABİ — Bilgiyle Geleceğe" }),
     ).toBeVisible();
@@ -72,6 +88,35 @@ test.describe("FARABİ 3-Tab Authentication & Session Lifecycle E2E", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(teacherTab).toHaveAttribute("aria-selected", "true");
     await expect(teacherTab).toBeFocused();
+  });
+
+  test("asks a student for the school only when the server has several, and signs in to the chosen one", async ({
+    page,
+  }) => {
+    await openLoginWithSchools(page, [PILOT_SCHOOL, SECOND_SCHOOL]);
+    await page.getByTestId("login-tab-student").click();
+    const school = page.getByTestId("login-student-school");
+    await expect(school).toBeVisible();
+    await expect(school.locator("option")).toHaveText([
+      PILOT_SCHOOL.name,
+      SECOND_SCHOOL.name,
+    ]);
+
+    const sentSchoolCode = async () => {
+      const request = page.waitForRequest("**/api/v1/auth/student-card-login");
+      await loginAsStudent(page);
+      const body = (await request).postDataJSON() as { schoolCode?: string };
+      return body.schoolCode;
+    };
+
+    // The server does not know the second school, so the same card is refused there.
+    await school.selectOption(SECOND_SCHOOL.code);
+    expect(await sentSchoolCode()).toBe(SECOND_SCHOOL.code);
+    await expect(page.getByTestId("login-error")).toBeVisible();
+
+    await school.selectOption(PILOT_SCHOOL.code);
+    expect(await sentSchoolCode()).toBe(PILOT_SCHOOL.code);
+    await expect(page.getByTestId("shell-role-badge")).toHaveText("Öğrenci");
   });
 
   test("rejects invalid password in Turkish, logs in librarian, persists session across reload, and logs out cleanly", async ({

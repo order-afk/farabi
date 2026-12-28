@@ -17,6 +17,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
 import { loginStudentByCard } from "../auth/student-login.test-util";
 
@@ -194,8 +195,12 @@ describe("Inventory, Copies, Units & Barcode Lookup Integration (PostgreSQL 16)"
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [schoolBId]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("enforces Material != Copy (2 copies under 1 material) and allows multiple editions with the same ISBN", async () => {

@@ -112,6 +112,9 @@ test.describe("Book covers and Turkish search", () => {
     expect(firstScreen).toContain(newest);
     expect(firstScreen).not.toContain(oldest);
 
+    const unchanged = withCover.at(-3)!;
+    await cardFor(page, unchanged).scrollIntoViewIfNeeded();
+    await expect.poll(() => imageWidth(page, unchanged)).toBe(40);
     await cardFor(page, oldest).scrollIntoViewIfNeeded();
     await expect.poll(() => imageWidth(page, oldest)).toBe(40);
     await expect(
@@ -131,7 +134,6 @@ test.describe("Book covers and Turkish search", () => {
     await expect(
       cardFor(page, removed).getByTestId("book-cover"),
     ).toHaveAttribute("data-has-image", "false");
-    const unchanged = withCover.at(-3)!;
     await cardFor(page, unchanged).scrollIntoViewIfNeeded();
     await expect
       .poll(() => imageWidth(page, unchanged))

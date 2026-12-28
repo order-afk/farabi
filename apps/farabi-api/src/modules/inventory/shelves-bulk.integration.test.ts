@@ -19,6 +19,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
 import { loginStudentByCard } from "../auth/student-login.test-util";
 
@@ -195,8 +196,12 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [own?.id, other?.id]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("turns one shelf off and on again, with its books still on it", async () => {

@@ -7,7 +7,7 @@ import { loadConfig, type ApiConfig } from "../../config";
 import {
   copies,
   createDbClient,
-  libraryUnits,
+  loans,
   memberships,
   readingEntries,
   readingGoals,
@@ -19,6 +19,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
 import { loginStudentByCard } from "../auth/student-login.test-util";
 
@@ -48,6 +49,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
   let unitAId: string;
   let testMaterialId: string;
   let testCopyAsset: string;
+  let testCopyId: string;
 
   const suffix = String(Date.now()).slice(-6);
 
@@ -236,6 +238,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       },
     });
     expect(copyRes.statusCode).toBe(201);
+    testCopyId = copyRes.json<{ id: string }>().id;
   });
 
   afterAll(async () => {
@@ -264,29 +267,17 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       await db
         .delete(memberships)
         .where(eq(memberships.userId, studentBUserId));
-      await db
-        .delete(memberships)
-        .where(eq(memberships.userId, otherSchoolUserId));
       await db.delete(users).where(eq(users.id, teacherAUserId));
       await db.delete(users).where(eq(users.id, studentBUserId));
-      await db.delete(users).where(eq(users.id, otherSchoolUserId));
-      await db.delete(libraryUnits).where(eq(libraryUnits.schoolId, schoolBId));
-      await db.delete(schools).where(eq(schools.id, schoolBId));
-      await db
-        .delete(copies)
-        .where(
-          and(
-            eq(copies.schoolId, schoolAId),
-            eq(copies.assetNumber, testCopyAsset),
-          ),
-        );
+      await deleteTestSchools(db, [schoolBId]);
+      await db.delete(loans).where(eq(loans.copyId, testCopyId));
+      await db.delete(copies).where(eq(copies.id, testCopyId));
       await db
         .delete(schoolMaterials)
         .where(eq(schoolMaterials.id, testMaterialId));
-    } catch {
-      // Best-effort cleanup
+    } finally {
+      await app.close();
     }
-    await app.close();
   });
 
   it("supports personal book entry, progress delta logging, private journal, goal & owner-only privacy for teachers", async () => {
