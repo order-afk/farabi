@@ -97,7 +97,11 @@ export function DeleteShelvesDialog({
   returnFocusRef,
   onClose,
   onChanged,
-}: ShelfBulkDialogProps) {
+  onMoveCopies,
+}: ShelfBulkDialogProps & {
+  /** Replaces this dialog with the one that empties the shelves that could not be deleted. */
+  onMoveCopies: (shelfIds: string[]) => void;
+}) {
   // The list behind the dialog changes while the result is shown.
   const [selected] = useState(shelves);
   const [result, setResult] = useState<ShelfBulkResponse | null>(null);
@@ -149,16 +153,16 @@ export function DeleteShelvesDialog({
           </p>
           <BlockedList title="Silinemeyen raflar" blocked={result.blocked} />
           <p className="text-sm">
-            {toDeactivate.length > 0
-              ? "Bu rafları pasife alabilirsiniz: nüshalar rafta kalır, ancak rafa yeni nüsha atanamaz ve raf kioskta görünmez."
-              : "Bu raflar zaten pasif."}
+            Kitapları başka rafa taşırsanız bu rafları silebilirsiniz.
+            {toDeactivate.length > 0 &&
+              " Pasife alırsanız nüshalar rafta kalır, ancak rafa yeni nüsha atanamaz ve raf kioskta görünmez."}
           </p>
         </>
       ) : (
         <>
           <p className="text-sm">
             Seçili {selected.length} raf kalıcı olarak silinecek. Üzerinde nüsha
-            bulunan raflar silinmez.
+            bulunan raflar silinmez; önce “Başka Rafa Taşı” ile boşaltabilirsiniz.
           </p>
           {withBooks.length > 0 && (
             <BlockedList title="Dolu olduğu için silinmeyecek" blocked={withBooks} />
@@ -178,17 +182,28 @@ export function DeleteShelvesDialog({
           {result ? "Kapat" : "Vazgeç"}
         </button>
         {result ? (
-          toDeactivate.length > 0 && (
+          <>
+            {toDeactivate.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleDeactivate()}
+                disabled={saving}
+                data-testid="shelf-blocked-deactivate"
+                className={`farabi-btn-secondary ${BUTTON}`}
+              >
+                {saving ? "Pasife alınıyor..." : `${toDeactivate.length} Rafı Pasife Al`}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void handleDeactivate()}
+              onClick={() => onMoveCopies(result.blocked.map((shelf) => shelf.id))}
               disabled={saving}
-              data-testid="shelf-blocked-deactivate"
+              data-testid="shelf-blocked-move"
               className={`farabi-btn-primary ${BUTTON}`}
             >
-              {saving ? "Pasife alınıyor..." : `${toDeactivate.length} Rafı Pasife Al`}
+              Başka Rafa Taşı
             </button>
-          )
+          </>
         ) : (
           <button
             type="button"
@@ -200,6 +215,133 @@ export function DeleteShelvesDialog({
             {saving ? "Siliniyor..." : "Sil"}
           </button>
         )}
+      </Actions>
+    </ModalDialog>
+  );
+}
+
+export function MoveCopiesDialog({
+  shelves,
+  allShelves,
+  units,
+  returnFocusRef,
+  onClose,
+  onChanged,
+}: ShelfBulkDialogProps & {
+  allShelves: ShelfLocationDto[];
+  /** The active ones; an inactive unit takes no books. */
+  units: LibraryUnitDto[];
+}) {
+  const [selected] = useState(shelves);
+  const [targetId, setTargetId] = useState("");
+  const { saving, error, run } = useBulkRequest();
+
+  const selectedIds = new Set(selected.map((shelf) => shelf.id));
+  const targets = allShelves.filter(
+    (shelf) => shelf.isActive && !selectedIds.has(shelf.id),
+  );
+  const groups = units
+    .map((unit) => ({
+      unit,
+      shelves: targets.filter((shelf) => shelf.libraryUnitId === unit.id),
+    }))
+    .filter((group) => group.shelves.length > 0);
+  const target = targets.find((shelf) => shelf.id === targetId);
+  const changesUnit =
+    target && selected.some((shelf) => shelf.libraryUnitId !== target.libraryUnitId);
+  const copyCount = selected.reduce((sum, shelf) => sum + shelf.copyCount, 0);
+
+  const handleMove = () => {
+    if (!target) return;
+    void run(
+      { action: "move_copies", ids: selected.map((shelf) => shelf.id), targetShelfId: target.id },
+      ({ movedCopyCount }) => {
+        onChanged(
+          movedCopyCount > 0
+            ? `${movedCopyCount} nüsha ${target.code} rafına taşındı.`
+            : `Raflarda kitap yoktu. Varsa arşivlenmiş nüshalar ${target.code} rafına geçti.`,
+        );
+        onClose();
+      },
+    );
+  };
+
+  return (
+    <ModalDialog
+      labelledBy="shelf-move-title"
+      onClose={onClose}
+      busy={saving}
+      returnFocusRef={returnFocusRef}
+      testId="shelf-move-dialog"
+    >
+      <h2 id="shelf-move-title" className="text-base font-bold font-editorial">
+        Başka Rafa Taşı
+      </h2>
+      <p className="text-sm">
+        {copyCount > 0
+          ? `Seçili ${selected.length} raftaki ${copyCount} nüsha, ödünçte olanlarla birlikte, seçtiğiniz rafa geçer.`
+          : `Seçili ${selected.length} rafta kitap yok. Raflara kayıtlı arşivlenmiş nüsha varsa seçtiğiniz rafa geçer.`}
+      </p>
+
+      {groups.length === 0 ? (
+        <p className="text-sm font-semibold">
+          Taşınabilecek başka aktif raf yok. Önce yeni bir raf ekleyin.
+        </p>
+      ) : (
+        <div className="space-y-1">
+          <label htmlFor="shelf-move-target" className="block text-sm font-semibold">
+            Hedef raf
+          </label>
+          <select
+            id="shelf-move-target"
+            aria-describedby="shelf-move-hint"
+            value={targetId}
+            disabled={saving}
+            onChange={(event) => setTargetId(event.target.value)}
+            className="farabi-input w-full rounded px-3 py-1.5 text-sm"
+          >
+            <option value="">Raf seçin…</option>
+            {groups.map(({ unit, shelves: unitShelves }) => (
+              <optgroup key={unit.id} label={unit.name}>
+                {unitShelves.map((shelf) => (
+                  <option key={shelf.id} value={shelf.id}>
+                    {`${shelf.code}${shelf.label ? ` — ${shelf.label}` : ""} (${shelf.copyCount} nüsha)`}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <p
+            id="shelf-move-hint"
+            className="text-xs"
+            style={{ color: "var(--farabi-text-muted)" }}
+          >
+            {changesUnit && `Nüshalar ${target.libraryUnitName} birimine geçer. `}
+            Kitaplar hedef raftakilerle birleşir, sonradan topluca ayrılamaz.
+          </p>
+        </div>
+      )}
+
+      {error && <ErrorBox message={error} />}
+
+      <Actions>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={saving}
+          className={`farabi-btn-secondary ${BUTTON}`}
+        >
+          Vazgeç
+        </button>
+        <button
+          type="button"
+          onClick={handleMove}
+          disabled={saving || !target}
+          data-testid="shelf-move-confirm"
+          className={`farabi-btn-primary ${BUTTON}`}
+        >
+          {saving ? "Taşınıyor..." : "Taşı"}
+        </button>
       </Actions>
     </ModalDialog>
   );

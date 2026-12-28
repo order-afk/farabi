@@ -341,6 +341,7 @@ describe("reports-schemas", () => {
       "MATERIAL_COVER_UPDATED",
       "MATERIAL_COVER_REMOVED",
       "MONTHLY_READERS_PDF_GENERATED",
+      "SHELF_COPIES_MOVED",
     ] as const;
 
     for (const action of requiredActions) {

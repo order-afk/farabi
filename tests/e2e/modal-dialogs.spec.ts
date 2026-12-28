@@ -147,6 +147,10 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
       trigger: page.getByTestId("shelf-bulk-edit"),
     });
     await checkDialog(page, {
+      name: "Başka Rafa Taşı",
+      trigger: page.getByTestId("shelf-bulk-move"),
+    });
+    await checkDialog(page, {
       name: "Rafları Sil",
       trigger: page.getByTestId("shelf-bulk-delete"),
     });

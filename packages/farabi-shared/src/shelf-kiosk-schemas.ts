@@ -150,6 +150,19 @@ export const shelfBulkRequestSchema = z.discriminatedUnion("action", [
     ids: shelfBulkIdsSchema,
     changes: shelfBulkChangesSchema,
   }),
+  z
+    .object({
+      action: z.literal("move_copies"),
+      ids: shelfBulkIdsSchema,
+      targetShelfId: z
+        .string({ error: "Hedef raf zorunludur." })
+        .uuid("Geçersiz raf kimliği.")
+        .toLowerCase(),
+    })
+    .refine((data) => !data.ids.includes(data.targetShelfId), {
+      path: ["targetShelfId"],
+      message: "Hedef raf, boşaltılacak raflardan biri olamaz.",
+    }),
 ]);
 
 export type ShelfBulkRequest = z.input<typeof shelfBulkRequestSchema>;
@@ -180,7 +193,10 @@ export const shelfBulkResponseSchema = z.object({
   blocked: z.array(shelfBulkBlockedSchema),
   /** Unknown to the school, e.g. deleted by somebody else in the meantime. */
   notFoundIds: z.array(z.string().uuid()),
-  /** Copies that went to another unit together with their shelf. */
+  /**
+   * Copies that went to another unit together with their shelf, or to the target shelf. Archived
+   * ones are not counted.
+   */
   movedCopyCount: z.number().int().min(0),
 });
 

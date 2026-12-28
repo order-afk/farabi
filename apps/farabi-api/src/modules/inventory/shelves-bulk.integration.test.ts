@@ -147,6 +147,34 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
     return shelfBulkResponseSchema.parse(res.json());
   }
 
+  /** Sends the request while another transaction is putting a new copy on the shelf. */
+  async function bulkDuringNewCopy(shelfId: string, payload: object) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO copies (school_id, school_material_id, unit_id, asset_number, shelf_location_id)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [own.id, own.materialId, own.unitId, `BLK-RACE-${suffix}`, shelfId],
+      );
+      const pending = bulk(payload);
+      await expect
+        .poll(async () => {
+          const { rows } = await pool.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database() AND query ILIKE '%shelf_locations%'",
+          );
+          return rows.length;
+        })
+        .toBeGreaterThan(0);
+      await client.query("COMMIT");
+      return await pending;
+    } finally {
+      // Does nothing after the commit; without it a failed test would keep its lock.
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  }
+
   const shelf = async (id: string) =>
     (await db.select().from(shelfLocations).where(eq(shelfLocations.id, id)))[0];
   const copy = async (id: string) =>
@@ -369,33 +397,134 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
     });
   });
 
+  it("moves all books to another shelf, after which the old shelves can be deleted", async () => {
+    const from = [
+      await addShelf("A1"),
+      await addShelf("A2", { isActive: false }),
+      await addShelf("A3"),
+    ];
+    const target = await addShelf("B1");
+    const already = await addCopy(target);
+    const untouched = await addCopy(await addShelf("C1"));
+    const lent = await addCopy(from[0]!, { loanStatus: "loaned" });
+    const damaged = await addCopy(from[1]!, { condition: "damaged" });
+    const archived = await addCopy(from[1]!, { deletedAt: new Date() });
+
+    const result = await bulk({
+      action: "move_copies",
+      ids: from,
+      targetShelfId: target.toUpperCase(),
+    });
+    expect(result).toMatchObject({ blocked: [], notFoundIds: [], movedCopyCount: 2 });
+    expect(result.updatedIds.sort()).toEqual([...from].sort());
+    for (const id of [already, lent, damaged, archived]) {
+      expect((await copy(id))?.shelfLocationId).toBe(target);
+    }
+    expect(await copy(lent)).toMatchObject({ loanStatus: "loaned", unitId: own.unitId });
+    expect((await copy(damaged))?.condition).toBe("damaged");
+    expect((await copy(archived))?.deletedAt).not.toBeNull();
+    expect((await copy(untouched))?.shelfLocationId).not.toBe(target);
+
+    const deleted = await bulk({ action: "delete", ids: from });
+    expect(deleted.deletedIds.sort()).toEqual([...from].sort());
+    expect(await shelfLogs()).toMatchObject([
+      {
+        action: "SHELF_COPIES_MOVED",
+        metadata: {
+          shelfCount: 2,
+          codes: ["A1", "A2"],
+          targetShelfId: target,
+          targetCode: "B1",
+          movedCopyCount: 2,
+          archivedCopyCount: 1,
+        },
+      },
+      { action: "SHELF_BULK_DELETED" },
+    ]);
+  });
+
+  it("does not log a move from empty shelves", async () => {
+    const empty = await addShelf("A1");
+    const result = await bulk({
+      action: "move_copies",
+      ids: [empty],
+      targetShelfId: await addShelf("B1"),
+    });
+    expect(result).toMatchObject({ updatedIds: [empty], movedCopyCount: 0 });
+    expect(await shelfLogs()).toEqual([]);
+  });
+
+  it("puts moved books into the target's unit, unless they were registered in a third one", async () => {
+    const [third] = await db
+      .insert(libraryUnits)
+      .values({ schoolId: own.id, name: "Sınıf Kitaplığı" })
+      .returning();
+    const from = await addShelf("A1");
+    const target = await addShelf("A1", { libraryUnitId: secondUnitId });
+    const usual = await addCopy(from);
+    const elsewhere = await addCopy(from, { unitId: third!.id });
+    await bulk({ action: "move_copies", ids: [from], targetShelfId: target });
+    expect(await copy(usual)).toMatchObject({
+      shelfLocationId: target,
+      unitId: secondUnitId,
+    });
+    expect(await copy(elsewhere)).toMatchObject({
+      shelfLocationId: target,
+      unitId: third!.id,
+    });
+  });
+
+  it("refuses a target that is inactive, unknown, of another school or one of the shelves", async () => {
+    const from = await addShelf("A1");
+    const copyId = await addCopy(from);
+    const [closed] = await db
+      .insert(libraryUnits)
+      .values({ schoolId: own.id, name: "Kapalı Birim", isActive: false })
+      .returning();
+    for (const [targetShelfId, status, code] of [
+      [await addShelf("B1", { isActive: false }), 422, "SHELF_INACTIVE"],
+      [await addShelf("B1", { libraryUnitId: closed!.id }), 422, "UNIT_INACTIVE"],
+      [
+        await addShelf("Z1", { schoolId: other.id, libraryUnitId: other.unitId }),
+        404,
+        "SHELF_NOT_FOUND",
+      ],
+      [randomUUID(), 404, "SHELF_NOT_FOUND"],
+      [from, 400, "VALIDATION_ERROR"],
+      [undefined, 400, "VALIDATION_ERROR"],
+    ] as const) {
+      const res = await request("POST", BULK, {
+        action: "move_copies",
+        ids: [from],
+        targetShelfId,
+      });
+      expect(res.statusCode, code).toBe(status);
+      expect(res.json()).toMatchObject({ error: { code } });
+    }
+    expect(await copy(copyId)).toMatchObject({
+      shelfLocationId: from,
+      unitId: own.unitId,
+    });
+    expect(await shelfLogs()).toEqual([]);
+  });
+
+  it("also moves a book that is just being put on the shelf", async () => {
+    const from = await addShelf("A1");
+    const target = await addShelf("B1");
+    const result = await bulkDuringNewCopy(from, {
+      action: "move_copies",
+      ids: [from],
+      targetShelfId: target,
+    });
+    expect(result).toMatchObject({ movedCopyCount: 1 });
+  });
+
   it("waits for a book that is just being put on the shelf, then keeps the shelf", async () => {
     const id = await addShelf("A1");
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        `INSERT INTO copies (school_id, school_material_id, unit_id, asset_number, shelf_location_id)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [own.id, own.materialId, own.unitId, `BLK-RACE-${suffix}`, id],
-      );
-      const pending = bulk({ action: "delete", ids: [id] });
-      await expect
-        .poll(async () => {
-          const { rows } = await pool.query(
-            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database() AND query ILIKE '%shelf_locations%'",
-          );
-          return rows.length;
-        })
-        .toBeGreaterThan(0);
-      await client.query("COMMIT");
-      expect(await pending).toMatchObject({
-        deletedIds: [],
-        blocked: [{ id, copyCount: 1, reason: "HAS_COPIES" }],
-      });
-    } finally {
-      client.release();
-    }
+    expect(await bulkDuringNewCopy(id, { action: "delete", ids: [id] })).toMatchObject({
+      deletedIds: [],
+      blocked: [{ id, copyCount: 1, reason: "HAS_COPIES" }],
+    });
   });
 
   it("treats another school's shelves exactly like shelves that do not exist", async () => {
@@ -414,6 +543,7 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
       { action: "deactivate" },
       { action: "activate" },
       { action: "update", changes: { label: "X", libraryUnitId: secondUnitId } },
+      { action: "move_copies", targetShelfId: await addShelf("B1") },
       { action: "delete" },
     ]) {
       const mine = await addShelf(`M-${operation.action.toUpperCase()}`);
@@ -453,11 +583,18 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
 
   it("is open to school admins and closed to duty students, teachers and students", async () => {
     const id = await addShelf("A1");
+    const target = await addShelf("B1");
     for (const role of ["student_assistant", "teacher", "student"] as const) {
       const roleToken = await login(role);
       for (const res of [
         await request("POST", BULK, { action: "delete", ids: [id] }, roleToken),
         await request("POST", BULK, { action: "deactivate", ids: [id] }, roleToken),
+        await request(
+          "POST",
+          BULK,
+          { action: "move_copies", ids: [id], targetShelfId: target },
+          roleToken,
+        ),
         await request(
           "PATCH",
           `/api/v1/inventory/shelves/${id}`,

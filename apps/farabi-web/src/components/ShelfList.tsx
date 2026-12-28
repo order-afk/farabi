@@ -365,7 +365,10 @@ function ShelfRow({
           <span>{shelf.label ?? "—"}</span>
         )}
       </td>
-      <td className="px-3 py-2 text-right font-mono text-xs tabular-nums">
+      <td
+        data-testid="shelf-copy-count"
+        className="px-3 py-2 text-right font-mono text-xs tabular-nums"
+      >
         {shelf.copyCount}
       </td>
       <td className="px-3 py-2 text-xs font-semibold">

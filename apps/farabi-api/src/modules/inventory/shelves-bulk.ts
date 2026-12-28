@@ -30,6 +30,7 @@ const AUDIT_ACTIONS = {
   deactivate: "SHELF_BULK_DEACTIVATED",
   update: "SHELF_BULK_UPDATED",
   delete: "SHELF_BULK_DELETED",
+  move_copies: "SHELF_COPIES_MOVED",
 } as const;
 
 /**
@@ -44,19 +45,26 @@ export async function runShelfBulkAction(
 ): Promise<ShelfBulkResponse> {
   return transactionWithDeadlockRetry(db, async (tx) => {
     const { schoolId } = actor;
+    const targetId =
+      request.action === "move_copies" ? request.targetShelfId : undefined;
     // A copy being put on a shelf holds a lock on the shelf until it is committed, so after this
     // query the copies of the shelves are final and no new ones can come.
-    const shelves = await tx
+    const locked = await tx
       .select()
       .from(shelfLocations)
       .where(
         and(
           eq(shelfLocations.schoolId, schoolId),
-          inArray(shelfLocations.id, request.ids),
+          inArray(
+            shelfLocations.id,
+            targetId ? [...request.ids, targetId] : request.ids,
+          ),
         ),
       )
       .orderBy(asc(shelfLocations.id))
       .for("update");
+    const target = locked.find((shelf) => shelf.id === targetId);
+    const shelves = locked.filter((shelf) => shelf !== target);
     const found = new Set(shelves.map((shelf) => shelf.id));
     shelves.sort(
       (a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code),
@@ -87,6 +95,12 @@ export async function runShelfBulkAction(
         changes: request.changes,
         movedCopyCount: result.movedCopyCount,
       };
+    } else if (request.action === "move_copies") {
+      const result = await moveCopies(tx, schoolId, shelves, target);
+      changed = result.emptied;
+      response.updatedIds = idsOf(shelves);
+      response.movedCopyCount = result.metadata.movedCopyCount;
+      metadata = result.metadata;
     } else {
       const isActive = request.action === "activate";
       changed = shelves.filter((shelf) => shelf.isActive !== isActive);
@@ -242,6 +256,62 @@ async function updateShelves(
   return { updated, blocked, movedCopyCount };
 }
 
+/**
+ * Empties the shelves into another one. Lent copies go too, as the shelf is where they belong, and
+ * archived ones, which would otherwise keep the old shelf from ever being deleted.
+ */
+async function moveCopies(
+  tx: DbOrTx,
+  schoolId: string,
+  shelves: ShelfRow[],
+  target: ShelfRow | undefined,
+) {
+  if (!target) {
+    throw new AppError(
+      404,
+      "SHELF_NOT_FOUND",
+      "Seçilen hedef raf okulunuzda bulunamadı.",
+    );
+  }
+  if (!target.isActive) {
+    throw new AppError(
+      422,
+      "SHELF_INACTIVE",
+      "Kitaplar pasif durumdaki bir rafa taşınamaz.",
+    );
+  }
+  await requireActiveUnit(tx, schoolId, target.libraryUnitId);
+
+  const moved = await tx
+    .update(copies)
+    .set({
+      shelfLocationId: target.id,
+      // As when a shelf changes its unit: a copy that was registered in some other unit stays there.
+      unitId: sql`case when ${copies.unitId} = ${shelfLocations.libraryUnitId} then ${target.libraryUnitId}::uuid else ${copies.unitId} end`,
+      updatedAt: new Date(),
+    })
+    .from(shelfLocations)
+    .where(
+      and(
+        ownShelves(schoolId, shelves),
+        eq(copies.schoolId, schoolId),
+        eq(copies.shelfLocationId, shelfLocations.id),
+      ),
+    )
+    .returning({ fromId: shelfLocations.id, deletedAt: copies.deletedAt });
+  const emptiedIds = new Set(moved.map((copy) => copy.fromId));
+  const movedCopyCount = moved.filter((copy) => !copy.deletedAt).length;
+  return {
+    emptied: shelves.filter((shelf) => emptiedIds.has(shelf.id)),
+    metadata: {
+      targetShelfId: target.id,
+      targetCode: target.code,
+      movedCopyCount,
+      archivedCopyCount: moved.length - movedCopyCount,
+    },
+  };
+}
+
 async function requireActiveUnit(tx: DbOrTx, schoolId: string, unitId: string) {
   const [unit] = await tx
     .select({ isActive: libraryUnits.isActive })
@@ -259,7 +329,7 @@ async function requireActiveUnit(tx: DbOrTx, schoolId: string, unitId: string) {
     throw new AppError(
       422,
       "UNIT_INACTIVE",
-      "Raflar pasif durumdaki bir kütüphane birimine taşınamaz.",
+      "Pasif durumdaki bir kütüphane birimine taşıma yapılamaz.",
     );
   }
 }
