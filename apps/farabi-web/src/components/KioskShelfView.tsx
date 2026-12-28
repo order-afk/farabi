@@ -6,11 +6,12 @@ import { BookCover } from "./BookCover";
 
 interface KioskShelfViewProps {
   schoolCode: string;
+  schoolName: string | undefined;
   shelf: KioskShelfResponse;
 }
 
 /** A shelf's books in two groups, so that nobody looks on the shelf for a book that is lent out. */
-export function KioskShelfView({ schoolCode, shelf }: KioskShelfViewProps) {
+export function KioskShelfView({ schoolCode, schoolName, shelf }: KioskShelfViewProps) {
   return (
     <div className="space-y-6">
       <ShelfSection
@@ -19,6 +20,7 @@ export function KioskShelfView({ schoolCode, shelf }: KioskShelfViewProps) {
         accent="teal"
         emptyText="Bu rafta şu an ödünç alınabilecek kitap yok."
         schoolCode={schoolCode}
+        schoolName={schoolName}
         items={shelf.available.items}
         total={shelf.available.total}
       />
@@ -28,6 +30,7 @@ export function KioskShelfView({ schoolCode, shelf }: KioskShelfViewProps) {
         accent="gold"
         emptyText="Bu raftan ödünçte olan kitap yok."
         schoolCode={schoolCode}
+        schoolName={schoolName}
         items={shelf.onLoan.items}
         total={shelf.onLoan.total}
         renderNote={(item) =>
@@ -44,6 +47,7 @@ interface ShelfSectionProps<Item extends KioskShelfCopy> {
   accent: "teal" | "gold";
   emptyText: string;
   schoolCode: string;
+  schoolName: string | undefined;
   items: Item[];
   /** All books of the group; `items` may hold only the first ones. */
   total: number;
@@ -56,6 +60,7 @@ function ShelfSection<Item extends KioskShelfCopy>({
   accent,
   emptyText,
   schoolCode,
+  schoolName,
   items,
   total,
   renderNote,
@@ -112,8 +117,10 @@ function ShelfSection<Item extends KioskShelfCopy>({
                   className="farabi-sheet p-4 flex gap-3.5 min-w-0"
                 >
                   <BookCover
+                    materialId={item.materialId}
                     title={item.title}
                     author={item.author}
+                    schoolName={schoolName}
                     coverUrl={kioskCoverUrl(schoolCode, item)}
                     publicCover
                     size="md"

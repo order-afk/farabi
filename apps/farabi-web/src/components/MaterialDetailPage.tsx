@@ -36,6 +36,7 @@ interface MaterialDetailPageProps {
   schoolMaterialId: string;
   isDeskRole: boolean;
   canMutate: boolean;
+  schoolName: string;
   onBack: () => void;
 }
 
@@ -43,6 +44,7 @@ export default function MaterialDetailPage({
   schoolMaterialId,
   isDeskRole,
   canMutate,
+  schoolName,
   onBack,
 }: MaterialDetailPageProps) {
   const [material, setMaterial] = useState<MaterialDetailDto | null>(null);
@@ -405,10 +407,11 @@ export default function MaterialDetailPage({
               <div className="flex items-start gap-4 min-w-0">
                 <div className="flex flex-col items-center gap-2 shrink-0">
                   <BookCover
+                    materialId={material.schoolMaterialId}
                     title={material.title}
                     author={material.author}
                     deweyCode={material.deweyCode}
-                    materialType={material.materialType}
+                    schoolName={schoolName}
                     coverUrl={materialCoverUrl(
                       material.schoolMaterialId,
                       material,

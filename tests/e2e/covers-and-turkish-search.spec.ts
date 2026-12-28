@@ -120,6 +120,9 @@ test.describe("Book covers and Turkish search", () => {
     await expect(
       cardFor(page, withoutCover!).getByTestId("book-cover"),
     ).toHaveAttribute("data-has-image", "false");
+    await expect(
+      cardFor(page, withoutCover!).getByTestId("book-cover-school"),
+    ).toHaveText("Farabi Anadolu Lisesi");
     const firstVisit = (await coverLoads(page)).fromServer;
     expect(firstVisit).not.toContain(withoutCover);
 

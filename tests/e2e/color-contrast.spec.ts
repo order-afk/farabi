@@ -183,6 +183,51 @@ test.describe("Text contrast in all themes (WCAG AA)", () => {
     expect(await lowContrastText(page, ["terracotta", "graphite"])).toEqual([]);
   });
 
+  test("Excel import that would double copies, in both modes", async ({ page }) => {
+    test.setTimeout(60_000);
+    const row = {
+      rowNumber: 2,
+      status: "valid",
+      assetNumber: null,
+      isbn: null,
+      title: "Sentetik Kitap",
+      author: "Sentetik Yazar",
+      publisher: null,
+      publicationYear: null,
+      messages: ["Bu eser okulunuzda zaten kayıtlı."],
+    };
+    await page.route("**/meb/import/preview?*", (route) =>
+      route.fulfill({
+        json: {
+          totalRows: 2,
+          validRows: 1,
+          warningRows: 1,
+          errorRows: 0,
+          existingTitleBlankAssetRows: 1,
+          rows: [row, { ...row, rowNumber: 3, status: "warning" }],
+        },
+      }),
+    );
+    await page.goto("/");
+    await page.getByTestId("login-username").fill("synthetic.librarian");
+    await page.getByTestId("login-password").fill(PASSWORD);
+    await page.getByTestId("login-submit").click();
+    await page.getByTestId("nav-transfer").click();
+    await page.getByTestId("meb-file-input").setInputFiles({
+      name: "meb.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from("sentetik"),
+    });
+    const section = '[aria-label="MEB 6 Sütun Excel İçe Aktarım"]';
+    await page.getByTestId("meb-preview-btn").click();
+    await expect(page.getByTestId("meb-existing-title-warning")).toBeVisible();
+    expect(await lowContrastText(page, ACCENTS, section)).toEqual([]);
+    await page.getByTestId("meb-mode-update_metadata_only").check();
+    await page.getByTestId("meb-preview-btn").click();
+    await expect(page.getByTestId("meb-warning-count")).toContainText("Eşleşmeyen");
+    expect(await lowContrastText(page, ["terracotta", "graphite"], section)).toEqual([]);
+  });
+
   test("search for missing covers, running, paused and refused", async ({ page }) => {
     test.setTimeout(60_000);
     const job = {

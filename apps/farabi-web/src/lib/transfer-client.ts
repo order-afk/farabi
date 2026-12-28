@@ -4,6 +4,7 @@ import {
   type LabelPdfRequest,
   type MebImportCommitRequest,
   type MebImportCommitResponse,
+  type MebImportMode,
   type MebImportPreviewResponse,
 } from "@farabi/shared";
 import { authorizedFetch, extractError, requestJson } from "./api-client";
@@ -52,12 +53,13 @@ export function triggerBrowserDownload(file: DownloadedFile): void {
 
 export async function previewMebExcel(
   file: File,
+  mode: MebImportMode,
 ): Promise<MebImportPreviewResponse> {
   const formData = new FormData();
   formData.append("file", file);
 
   return requestJson(
-    "/api/v1/meb/import/preview",
+    `/api/v1/meb/import/preview?mode=${mode}`,
     mebImportPreviewResponseSchema,
     "Excel önizlemesi oluşturulamadı.",
     {

@@ -494,6 +494,7 @@ export function AppShell({
           schoolMaterialId={selectedMaterialId}
           isDeskRole={isLibrarianMode}
           canMutate={canMutateInventory}
+          schoolName={user.schoolName}
           onBack={() => setSelectedMaterialId(null)}
         />
       );
@@ -531,12 +532,12 @@ export function AppShell({
 
     if (isStudent) {
       if (activeSection === "my-loans") {
-        return <StudentLoansPage />;
+        return <StudentLoansPage schoolName={user.schoolName} />;
       }
       if (activeSection === "popular-books") {
-        return <StudentPopularBooksPage />;
+        return <StudentPopularBooksPage schoolName={user.schoolName} />;
       }
-      return <StudentReadBooksPage />;
+      return <StudentReadBooksPage schoolName={user.schoolName} />;
     }
 
     if (activeSection === "catalog" || activeSection === "browse") {

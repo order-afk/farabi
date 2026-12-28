@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- "Veri Aktarımı" has a second import type, "Yalnızca mevcut eserleri güncelle (yeni nüsha ekleme)": it fills in the missing ISBN, publisher and year of the school's titles from a MEB Excel file and adds neither copies nor titles. The preview lists the rows for which the school has no title. In the API: `mode: "update_metadata_only"` in `POST /api/v1/meb/import/commit` and `?mode=` in `POST /api/v1/meb/import/preview`; without it, imports add copies as before.
+- The import preview warns how many rows without a "Demirbaş No" belong to titles the school already has, since each would add one more copy (`existingTitleBlankAssetRows`).
+
+### Changed
+
+- Books without a cover image show a generated one: title and author on a white band above geometric art in two colours, with the school's name in the corner. A book looks the same on every page.
+- The server also looks for the covers of titles the school already has, as soon as an import or an edit saves their ISBN. So far it did so by itself only for new titles and changed ISBNs. Covers that staff uploaded or removed still never change.
+
+### Fixed
+
+- Importing a list again with ISBNs no longer adds a second title for books that were imported without one. They get the ISBN, and publisher and year if those were missing. Later imports recognise them with or without the ISBN, even if publisher or year is written differently.
+
 ## [2.3.0] - 2026-12-25
 
 Pre-pilot hardening, teacher circulation, bulk shelf management, ISBN metadata auto-fill, automatic server cover backfill, editorial UI/UX & WCAG AA polish, and kiosk copy-visibility alignment (PR #47–#68).

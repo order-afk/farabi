@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import {
   MEB_IMPORT_MAX_FILE_BYTES,
   mebImportCommitRequestSchema,
+  mebImportPreviewQuerySchema,
 } from "@farabi/shared";
 import type { FarabiDatabase } from "../../db/index";
 import { AppError } from "../../errors";
@@ -52,6 +53,7 @@ export async function registerMebTransferRoutes(
         ],
       },
       async (req, reply) => {
+        const { mode } = mebImportPreviewQuerySchema.parse(req.query);
         const file = await req.file().catch((err: unknown) => {
           if (
             typeof err === "object" &&
@@ -123,6 +125,7 @@ export async function registerMebTransferRoutes(
           db,
           req.auth!.schoolId,
           buffer,
+          mode,
         );
         return reply.code(200).send(preview);
       },

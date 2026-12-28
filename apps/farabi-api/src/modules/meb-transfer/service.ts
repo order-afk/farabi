@@ -11,8 +11,10 @@ import {
   type MebColumnKey,
   type MebImportCommitParsed,
   type MebImportCommitResponse,
+  type MebImportMode,
   type MebImportPreviewResponse,
   type MebImportPreviewRow,
+  type MebNormalizedRow,
 } from "@farabi/shared";
 import {
   catalogRecords,
@@ -24,12 +26,15 @@ import {
 } from "../../db/index";
 import { transactionWithDeadlockRetry } from "../../db/transaction";
 import { AppError } from "../../errors";
+import { updateCatalogRecord } from "../catalog/catalog-record";
 import {
   lockSchoolMaterialsInTx,
   offerAvailableCopiesToQueueInTx,
 } from "../circulation/service";
+import { queueMissingCovers, restartCoverSearch } from "../covers/backfill-service";
 import { coverSearchFor } from "../covers/cover-status";
 import { writeAuditLog } from "../inventory-helpers";
+import { missingDetails, SchoolTitles, type SchoolTitle } from "./school-titles";
 
 /**
  * Neutralizes spreadsheet formula injection by prefixing risky leading characters
@@ -61,27 +66,81 @@ function extractCellText(value: CellValue | null | undefined): string {
   return "";
 }
 
-function normalizeTextKey(value: string | null | undefined): string {
-  if (!value) {
-    return "";
-  }
-  return value.trim().toLocaleLowerCase("tr-TR").replace(/\s+/g, " ");
+type DbTransaction = Parameters<Parameters<FarabiDatabase["transaction"]>[0]>[0];
+
+/** The titles that an import can match, in a fixed order. */
+async function loadSchoolTitles(
+  db: Pick<FarabiDatabase, "select">,
+  schoolId: string,
+): Promise<SchoolTitles> {
+  return new SchoolTitles(
+    await db
+      .select({
+        schoolMaterialId: schoolMaterials.id,
+        catalogRecordId: schoolMaterials.catalogRecordId,
+        isbn: catalogRecords.isbn,
+        title: catalogRecords.title,
+        author: catalogRecords.author,
+        publisher: catalogRecords.publisher,
+        publicationYear: catalogRecords.publicationYear,
+      })
+      .from(schoolMaterials)
+      .innerJoin(
+        catalogRecords,
+        eq(catalogRecords.id, schoolMaterials.catalogRecordId),
+      )
+      .where(
+        and(
+          eq(schoolMaterials.schoolId, schoolId),
+          isNull(schoolMaterials.deletedAt),
+        ),
+      )
+      .orderBy(asc(schoolMaterials.createdAt), asc(schoolMaterials.id)),
+  );
 }
 
-function buildMaterialDedupeKey(fields: {
-  isbn?: string | null;
-  title: string;
-  author?: string | null;
-  publisher?: string | null;
-  publicationYear?: number | null;
-}): string {
-  return [
-    fields.isbn ? fields.isbn.trim() : "",
-    normalizeTextKey(fields.title),
-    normalizeTextKey(fields.author),
-    normalizeTextKey(fields.publisher),
-    fields.publicationYear != null ? String(fields.publicationYear) : "",
-  ].join("\u0000");
+/** Completes the school's titles from the rows of one import, and has their covers looked for. */
+class TitleCompletion {
+  /** The ISBNs that were filled in, by material id. */
+  readonly #newIsbns = new Map<string, string>();
+  readonly #matched = new Map<string, SchoolTitle>();
+  readonly #updated = new Set<string>();
+
+  constructor(
+    private readonly tx: DbTransaction,
+    private readonly schoolId: string,
+    private readonly titles: SchoolTitles,
+  ) {}
+
+  get updatedMaterials(): number {
+    return this.#updated.size;
+  }
+
+  async apply(title: SchoolTitle, row: MebNormalizedRow): Promise<void> {
+    this.#matched.set(title.schoolMaterialId, title);
+    const details = missingDetails(title, row);
+    if (Object.keys(details).length === 0) return;
+    const { catalogRecordId } = await updateCatalogRecord(
+      this.tx,
+      { ...title, schoolId: this.schoolId },
+      details,
+    );
+    title.catalogRecordId = catalogRecordId;
+    this.titles.fillIn(title, details);
+    this.#updated.add(title.schoolMaterialId);
+    if (details.isbn) this.#newIsbns.set(title.schoolMaterialId, details.isbn);
+  }
+
+  async searchCovers(): Promise<void> {
+    const [anyNewIsbn] = this.#newIsbns.values();
+    await restartCoverSearch(
+      this.tx,
+      this.schoolId,
+      [...this.#newIsbns.keys()],
+      anyNewIsbn,
+    );
+    await queueMissingCovers(this.tx, this.schoolId, this.#matched.values());
+  }
 }
 
 function sanitizeAssetPrefix(rawPrefix: string): string {
@@ -115,6 +174,7 @@ export async function previewMebWorkbook(
   db: FarabiDatabase,
   schoolId: string,
   buffer: Buffer,
+  mode: MebImportMode = "add_copies",
 ): Promise<MebImportPreviewResponse> {
   let sheetRows: SheetData;
   try {
@@ -244,11 +304,13 @@ export async function previewMebWorkbook(
     }
   }
 
+  const titles = await loadSchoolTitles(db, schoolId);
   const seenAssetsInFile = new Set<string>();
   const previewRows: MebImportPreviewRow[] = [];
   let validRows = 0;
   let warningRows = 0;
   let errorRows = 0;
+  let existingTitleBlankAssetRows = 0;
 
   for (const { raw, result } of parsedResults) {
     if (!result.success) {
@@ -273,6 +335,28 @@ export async function previewMebWorkbook(
     }
 
     const normalized = result.data;
+    const title = titles.find(normalized, mode);
+
+    if (mode === "update_metadata_only") {
+      const details = title && missingDetails(title, normalized);
+      if (title && details) titles.fillIn(title, details);
+      if (title) validRows += 1;
+      else warningRows += 1;
+      previewRows.push({
+        rowNumber: raw.rowNumber,
+        status: title ? "valid" : "warning",
+        assetNumber: normalized.assetNumber ?? null,
+        isbn: normalized.isbn ?? null,
+        title: normalized.title,
+        author: normalized.author,
+        publisher: normalized.publisher ?? null,
+        publicationYear: normalized.publicationYear ?? null,
+        messages: [describeCompletion(details)],
+        matchesExistingTitle: Boolean(title),
+      });
+      continue;
+    }
+
     const messages: string[] = [];
     let isDuplicateAsset = false;
 
@@ -280,6 +364,12 @@ export async function previewMebWorkbook(
       messages.push(
         "Demirbaş numarası boş; içe aktarımda otomatik üretilecektir.",
       );
+      if (title) {
+        existingTitleBlankAssetRows += 1;
+        messages.push(
+          "Bu eser okulunuzda zaten kayıtlı; bir nüsha daha eklenecektir.",
+        );
+      }
     } else if (existingAssetSet.has(normalized.assetNumber)) {
       isDuplicateAsset = true;
       messages.push(
@@ -320,6 +410,7 @@ export async function previewMebWorkbook(
         publisher: normalized.publisher ?? null,
         publicationYear: normalized.publicationYear ?? null,
         messages,
+        matchesExistingTitle: Boolean(title),
       });
     }
   }
@@ -330,8 +421,26 @@ export async function previewMebWorkbook(
     warningRows,
     errorRows,
     truncated: false,
+    existingTitleBlankAssetRows,
     rows: previewRows,
   };
+}
+
+/** What `update_metadata_only` will do with a row; without details there is no title for it. */
+function describeCompletion(
+  details: ReturnType<typeof missingDetails> | undefined,
+): string {
+  if (!details) {
+    return "Okulunuzda eşleşen eser bulunamadı; bu satır atlanacaktır.";
+  }
+  const names = [
+    details.isbn && "ISBN",
+    details.publisher && "yayınevi",
+    details.publicationYear && "yayın yılı",
+  ].filter(Boolean);
+  return names.length > 0
+    ? `Eserin eksik bilgileri tamamlanacak: ${names.join(", ")}.`
+    : "Eserde bu dosyanın tamamlayacağı eksik bilgi yok.";
 }
 
 export async function commitMebImport(
@@ -340,6 +449,7 @@ export async function commitMebImport(
   input: MebImportCommitParsed,
 ): Promise<MebImportCommitResponse> {
   const { schoolId, userId } = auth;
+  const addsCopies = input.mode === "add_copies";
 
   return transactionWithDeadlockRetry(db, async (tx) => {
     const [unit] = await tx
@@ -368,7 +478,7 @@ export async function commitMebImport(
       );
     }
 
-    const needsAutoAsset = input.rows.some((r) => !r.assetNumber);
+    const needsAutoAsset = addsCopies && input.rows.some((r) => !r.assetNumber);
     let prefix = MEB_DEFAULT_SETTINGS.defaultAssetPrefix as string;
     let nextSeq = 0;
     let seqChanged = false;
@@ -423,44 +533,16 @@ export async function commitMebImport(
       }
     }
 
-    // Preload existing school materials for Material != Copy deduplication.
-    const existingMaterials = await tx
-      .select({
-        schoolMaterialId: schoolMaterials.id,
-        isbn: catalogRecords.isbn,
-        title: catalogRecords.title,
-        author: catalogRecords.author,
-        publisher: catalogRecords.publisher,
-        publicationYear: catalogRecords.publicationYear,
-      })
-      .from(schoolMaterials)
-      .innerJoin(
-        catalogRecords,
-        eq(catalogRecords.id, schoolMaterials.catalogRecordId),
-      )
-      .where(
-        and(
-          eq(schoolMaterials.schoolId, schoolId),
-          isNull(schoolMaterials.deletedAt),
-        ),
-      );
-
-    const materialMap = new Map<string, string>();
-    for (const mat of existingMaterials) {
-      const key = buildMaterialDedupeKey(mat);
-      if (!materialMap.has(key)) {
-        materialMap.set(key, mat.schoolMaterialId);
-      }
-    }
-
     const lockedMaterials = await lockSchoolMaterialsInTx(tx, schoolId, [
       ...new Set(
-        input.rows.flatMap((row) => {
-          const materialId = materialMap.get(buildMaterialDedupeKey(row));
-          return materialId ? [materialId] : [];
-        }),
+        (await loadSchoolTitles(tx, schoolId))
+          .candidatesOf(input.rows)
+          .map((title) => title.schoolMaterialId),
       ),
     ]);
+    // Again, now that no other import can change the titles that matter.
+    const titles = await loadSchoolTitles(tx, schoolId);
+    const completion = new TitleCompletion(tx, schoolId, titles);
 
     const insertedCopies: (typeof copies.$inferSelect)[] = [];
     let createdMaterials = 0;
@@ -469,6 +551,17 @@ export async function commitMebImport(
     let skippedRows = 0;
 
     for (const row of input.rows) {
+      if (!addsCopies) {
+        const title = titles.find(row, input.mode);
+        if (title) {
+          await completion.apply(title, row);
+          reusedMaterials += 1;
+        } else {
+          skippedRows += 1;
+        }
+        continue;
+      }
+
       if (row.assetNumber && knownAssets.has(row.assetNumber)) {
         if (input.skipDuplicates) {
           skippedRows += 1;
@@ -518,10 +611,12 @@ export async function commitMebImport(
         seqChanged = true;
       }
 
-      const key = buildMaterialDedupeKey(row);
-      let schoolMaterialId = materialMap.get(key);
+      const existingTitle = titles.find(row, input.mode);
+      let schoolMaterialId: string;
 
-      if (schoolMaterialId) {
+      if (existingTitle) {
+        schoolMaterialId = existingTitle.schoolMaterialId;
+        await completion.apply(existingTitle, row);
         reusedMaterials += 1;
       } else {
         const [catalog] = await tx
@@ -564,7 +659,7 @@ export async function commitMebImport(
         }
 
         schoolMaterialId = material.id;
-        materialMap.set(key, schoolMaterialId);
+        titles.add({ ...row, schoolMaterialId, catalogRecordId: catalog.id });
         createdMaterials += 1;
       }
 
@@ -585,6 +680,8 @@ export async function commitMebImport(
       knownAssets.add(resolvedAssetNumber);
       createdCopies += 1;
     }
+
+    await completion.searchCovers();
 
     if (seqChanged) {
       await tx
@@ -614,7 +711,9 @@ export async function commitMebImport(
         reusedMaterials,
         createdCopies,
         skippedRows,
+        updatedMaterials: completion.updatedMaterials,
         skipDuplicates: input.skipDuplicates,
+        mode: input.mode,
       },
     });
 
@@ -623,6 +722,9 @@ export async function commitMebImport(
       reusedMaterials,
       createdCopies,
       skippedRows,
+      ...(!addsCopies || completion.updatedMaterials > 0
+        ? { updatedMaterials: completion.updatedMaterials }
+        : {}),
     };
   });
 }

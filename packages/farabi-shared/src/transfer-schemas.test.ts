@@ -123,6 +123,11 @@ describe("MEB 6-Column transfer schemas", () => {
       rows: [{ title: "Nutuk", author: "Mustafa Kemal Atatürk" }],
     });
     expect(valid.skipDuplicates).toBe(true);
+    // Clients that know nothing of the modes keep adding copies.
+    expect(valid.mode).toBe("add_copies");
+    expect(() =>
+      mebImportCommitRequestSchema.parse({ ...valid, mode: "replace_everything" }),
+    ).toThrow();
 
     const tooMany = Array.from({ length: MEB_IMPORT_MAX_ROWS + 1 }, (_, i) => ({
       title: `Kitap ${i}`,

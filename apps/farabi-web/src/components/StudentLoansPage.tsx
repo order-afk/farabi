@@ -19,7 +19,7 @@ import { PaginationControls } from "./PaginationControls";
 
 const DEFAULT_LIMIT = 25;
 
-export default function StudentLoansPage() {
+export default function StudentLoansPage({ schoolName }: { schoolName: string }) {
   const [loansPage, setLoansPage] = useState(1);
   const [loansMeta, setLoansMeta] = useState<PaginatedMeta>({
     page: 1,
@@ -223,8 +223,10 @@ export default function StudentLoansPage() {
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <BookCover
+                      materialId={loan.schoolMaterialId}
                       title={loan.materialTitle}
                       author={loan.materialAuthor}
+                      schoolName={schoolName}
                       coverUrl={materialCoverUrl(loan.schoolMaterialId, loan)}
                       size="sm"
                     />
@@ -321,8 +323,10 @@ export default function StudentLoansPage() {
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <BookCover
+                    materialId={res.schoolMaterialId}
                     title={res.materialTitle}
                     author={res.materialAuthor}
+                    schoolName={schoolName}
                     size="sm"
                   />
                   <div className="min-w-0 break-words">

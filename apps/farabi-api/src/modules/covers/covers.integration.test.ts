@@ -366,6 +366,84 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
       expect(askedTitles()).toEqual([]);
     });
 
+    it("include titles that get their ISBN from a later import, except those staff decided on", async () => {
+      await startApp();
+      const isbn = newIsbn();
+      knowIsbn(isbn);
+      const waiting = await addTitle(own, { title: "Sonradan Numaralı" });
+      const removedByStaff = await addTitle(
+        own,
+        { title: "Kapağı Kaldırılmış" },
+        { coverStatus: "manual" },
+      );
+      const uploadedByStaff = await addTitle(
+        own,
+        { title: "Kapağı Yüklenmiş" },
+        { coverStatus: "manual", coverDataUrl: STAFF_COVER },
+      );
+      const res = await send("POST", "/api/v1/meb/import/commit", own.as.librarian, {
+        unitId: own.unitId,
+        mode: "update_metadata_only",
+        rows: ["Sonradan Numaralı", "Kapağı Kaldırılmış", "Kapağı Yüklenmiş"].map((title) => ({
+          title,
+          author: AUTHOR,
+          isbn,
+        })),
+      });
+      expect(res.json()).toMatchObject({ updatedMaterials: 3, createdCopies: 0 });
+      await coverBecomes(waiting, { status: "fetched", source: "open_library" });
+      expect(await cover(removedByStaff)).toMatchObject({ status: "manual", next: null, version: null });
+      expect(await cover(uploadedByStaff)).toMatchObject({
+        status: "manual",
+        next: null,
+        dataUrl: STAFF_COVER,
+      });
+    });
+
+    it("include titles the school has had for long, when a later import or edit names their ISBN", async () => {
+      await startApp({ worker: false });
+      const old = { coverStatus: "not_found", coverAttempts: 1 } as const;
+      const isbns = [newIsbn(), newIsbn(), newIsbn(), newIsbn()];
+      const never = await addTitle(own, { title: "Hiç Aranmamış", isbn: isbns[0] });
+      const lately = await addTitle(
+        own,
+        { title: "Yeni Aranmış", isbn: isbns[1] },
+        { ...old, coverLastAttemptedAt: new Date() },
+      );
+      const longAgo = await addTitle(
+        own,
+        { title: "Eskiden Aranmış", isbn: isbns[2] },
+        { ...old, coverLastAttemptedAt: new Date("2025-01-01") },
+      );
+      const edited = await addTitle(own, { title: "Kaydedilen", isbn: isbns[3] });
+      const removed = await addTitle(
+        own,
+        { title: "Kapaksız Kalsın", isbn: isbns[3] },
+        { coverStatus: "manual" },
+      );
+      await send("POST", "/api/v1/meb/import/commit", own.as.librarian, {
+        unitId: own.unitId,
+        rows: ["Hiç Aranmamış", "Yeni Aranmış", "Eskiden Aranmış"].map((title, i) => ({
+          title,
+          author: AUTHOR,
+          isbn: isbns[i],
+        })),
+      });
+      for (const id of [edited, removed]) {
+        const res = await send("PATCH", `/api/v1/materials/${id}`, own.as.librarian, {
+          isbn: isbns[3],
+        });
+        expect(res.statusCode).toBe(200);
+      }
+      const queued = async (id: string) => (await cover(id)).next !== null;
+      expect(await queued(never)).toBe(true);
+      expect(await queued(lately)).toBe(false);
+      expect(await queued(longAgo)).toBe(true);
+      expect(await queued(edited)).toBe(true);
+      expect(await queued(removed)).toBe(false);
+      expect(upstream.requests).toEqual([]);
+    });
+
     it("are tried again a few times when nobody answers, and then left alone", async () => {
       upstream.replies.openLibrary = "network";
       const id = await addTitle(

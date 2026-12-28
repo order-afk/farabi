@@ -19,7 +19,7 @@ type WriteXlsxFn = (
   options: { sheet: string },
 ) => { toBuffer: () => Promise<Buffer> };
 
-async function buildSampleMebXlsx(runId: string): Promise<Buffer> {
+async function writeMebXlsx(rows: Array<Array<string | number>>): Promise<Buffer> {
   const apiRequire = createRequire(
     path.resolve(process.cwd(), "apps/farabi-api/package.json"),
   );
@@ -27,41 +27,86 @@ async function buildSampleMebXlsx(runId: string): Promise<Buffer> {
     | WriteXlsxFn
     | { default: WriteXlsxFn };
   const writeXlsxFile = typeof mod === "function" ? mod : mod.default;
+  const header = ["Demirbaş No", "ISBN", "Eser Adı", "Yazar", "Yayınevi", "Yayın Yılı"];
+  return writeXlsxFile(
+    [header, ...rows].map((row) =>
+      row.map((value) => ({ value, type: typeof value === "number" ? Number : String })),
+    ),
+    { sheet: "MEB Envanter" },
+  ).toBuffer();
+}
 
+async function buildSampleMebXlsx(runId: string): Promise<Buffer> {
   const title = `E2E Çalışkan Öğretmen ${runId}`;
   const author = "Ömer Şimşek";
 
-  const rows: WriteXlsxCell[][] = [
-    [
-      { value: "Demirbaş No", type: String },
-      { value: "ISBN", type: String },
-      { value: "Eser Adı", type: String },
-      { value: "Yazar", type: String },
-      { value: "Yayınevi", type: String },
-      { value: "Yayın Yılı", type: String },
-    ],
-    [
-      { value: `E2E-TRF-${runId}-1`, type: String },
-      { value: "9780306406157", type: String },
-      { value: title, type: String },
-      { value: author, type: String },
-      { value: "İnkılap", type: String },
-      { value: 2024, type: Number },
-    ],
-    [
-      { value: "", type: String },
-      { value: "9780306406157", type: String },
-      { value: title, type: String },
-      { value: author, type: String },
-      { value: "İnkılap", type: String },
-      { value: 2024, type: Number },
-    ],
-  ];
-
-  return writeXlsxFile(rows, { sheet: "MEB Envanter" }).toBuffer();
+  return writeMebXlsx([
+    [`E2E-TRF-${runId}-1`, "9780306406157", title, author, "İnkılap", 2024],
+    ["", "9780306406157", title, author, "İnkılap", 2024],
+  ]);
 }
 
 test.describe("FARABİ MEB 6-Column Excel & Offline Label PDF E2E", () => {
+  test("a list imported again with ISBNs warns about doubled copies, and can update the titles only", async ({
+    page,
+  }) => {
+    const runId = String(Date.now()).slice(-6);
+    const title = `E2E Tekrar Yüklenen ${runId}`;
+    const missing = `E2E Kayıtlı Olmayan ${runId}`;
+    const upload = async (rows: Array<Array<string | number>>) => {
+      await page.getByTestId("meb-file-input").setInputFiles({
+        name: "meb.xlsx",
+        mimeType: XLSX_MIME,
+        buffer: await writeMebXlsx(rows),
+      });
+      await page.getByTestId("meb-preview-btn").click();
+      await expect(page.getByTestId("meb-preview-summary")).toBeVisible();
+    };
+
+    await page.goto("/");
+    await page.getByTestId("login-username").fill(SYNTHETIC_LIBRARIAN_USERNAME);
+    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+    await page.getByTestId("login-submit").click();
+    await page.getByTestId("nav-transfer").click();
+    await expect(page.getByTestId("meb-mode-add_copies")).toBeChecked();
+
+    const warning = page.getByTestId("meb-existing-title-warning");
+    await upload([["", "", title, "Ömer Şimşek", "", ""]]);
+    await expect(warning).toHaveCount(0);
+    await page.getByTestId("meb-commit-btn").click();
+    await expect(page.getByTestId("meb-commit-success")).toContainText("1 nüsha eklendi");
+
+    const withIsbns = [
+      ["", "9789750719387", title, "Ömer Şimşek", "İnkılap", 2024],
+      ["", "", missing, "Ömer Şimşek", "", ""],
+    ];
+    await upload(withIsbns);
+    await expect(warning).toContainText("1 satır");
+
+    await page.getByTestId("meb-mode-update_metadata_only").check();
+    await expect(page.getByTestId("meb-preview-summary")).toHaveCount(0);
+    await page.getByTestId("meb-preview-btn").click();
+    await expect(page.getByTestId("meb-valid-count")).toHaveText("Eşleşen: 1");
+    await expect(page.getByTestId("meb-warning-count")).toHaveText("Eşleşmeyen: 1");
+    await expect(warning).toHaveCount(0);
+    await page.getByTestId("meb-commit-btn").click();
+    const success = page.getByTestId("meb-commit-success");
+    await expect(success).toContainText("1 eserin eksik bilgileri tamamlandı");
+    await expect(success).toContainText("yeni nüsha eklenmedi");
+    await expect(success).toContainText("1 satır eşleşen eser bulunamadığı için");
+
+    // One title with its ISBN and still one copy; the unknown title was not added.
+    await page.getByTestId("nav-catalog").click();
+    await page.getByTestId("catalog-search").fill(runId);
+    await page.getByTestId("catalog-search-submit").click();
+    await expect(page.getByTestId("material-detail-button")).toHaveCount(1);
+    await page.getByTestId("material-detail-button").click();
+    await expect(page.getByTestId("material-detail-title")).toHaveText(title);
+    await expect(page.getByText("9789750719387")).toBeVisible();
+    await expect(page.getByTestId("book-cover-school")).toHaveText("Farabi Anadolu Lisesi");
+    await expect(page.getByText(/^FRB-\d{6}$/)).toHaveCount(1);
+  });
+
   test("librarian previews & commits MEB Excel, exports .xlsx and downloads .pdf; student & assistant cannot see tab", async ({
     page,
   }) => {
