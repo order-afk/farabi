@@ -199,9 +199,11 @@ export default function StudentBulkImportPanel({
         <strong style={{ color: "var(--farabi-text)" }}>
           KVKK Veri Minimizasyonu:
         </strong>{" "}
-        Yalnızca <strong>Okul No</strong>, <strong>Ad</strong>,{" "}
-        <strong>Soyad</strong> ve <strong>Sınıf / Şube</strong> sütunları
-        kabul edilir. Fazladan sütun içeren dosyalar işlenmeden reddedilir.
+        Yalnızca <strong>Okul No</strong> (veya <strong>Öğrenci No</strong>),{" "}
+        <strong>Ad</strong> + <strong>Soyad</strong> (veya{" "}
+        <strong>Ad Soyad</strong>) ve <strong>Sınıf / Şube</strong> (veya ayrı{" "}
+        <strong>Sınıf</strong> ve <strong>Şube</strong>) sütunları kabul edilir.
+        Fazladan sütun içeren dosyalar işlenmeden reddedilir.
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

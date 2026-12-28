@@ -207,3 +207,153 @@ export function generateTemporaryPassword(): string {
   return `${chars.slice(0, 4).join("")}-${chars.slice(4, 8).join("")}-${chars.slice(8, 11).join("")}${symbol}`;
 }
 
+export const CARD_CODE_SCRYPT_PARAMS = {
+  N: 16_384,
+  r: 8,
+  p: 1,
+  keylen: 32,
+  saltBytes: 16,
+} as const;
+
+const DUMMY_CARD_CODE_SALT = Buffer.from(
+  "00112233445566778899aabbccddeeff",
+  "hex",
+);
+
+function scryptAsync(
+  password: string,
+  salt: Buffer,
+  keylen: number,
+  options: crypto.ScryptOptions,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, options, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(derivedKey);
+    });
+  });
+}
+
+/**
+ * Generates a cryptographically random 6-digit numeric card code (100000..999999).
+ */
+export function generateStudentCardCode(): string {
+  return String(crypto.randomInt(100_000, 1_000_000));
+}
+
+/**
+ * Hashes a 6-digit student card code with a per-code 16-byte random salt using Node's
+ * built-in crypto.scrypt. Format: `scrypt$<N>$<r>$<p>$<saltHex>$<hashHex>`.
+ */
+export async function hashStudentCardCode(cardCode: string): Promise<string> {
+  if (!/^\d{6}$/.test(cardCode)) {
+    throw new Error("Kart kodu tam olarak 6 rakamdan oluşmalıdır.");
+  }
+
+  const salt = crypto.randomBytes(CARD_CODE_SCRYPT_PARAMS.saltBytes);
+  const { N, r, p, keylen } = CARD_CODE_SCRYPT_PARAMS;
+  const derived = await scryptAsync(cardCode, salt, keylen, {
+    N,
+    r,
+    p,
+    maxmem: 64 * 1024 * 1024,
+  });
+
+  return `scrypt$${N}$${r}$${p}$${salt.toString("hex")}$${derived.toString("hex")}`;
+}
+
+interface ParsedScryptHash {
+  N: number;
+  r: number;
+  p: number;
+  salt: Buffer;
+  expected: Buffer;
+}
+
+function parseScryptCardCodeHash(raw: string): ParsedScryptHash | null {
+  const parts = raw.split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") {
+    return null;
+  }
+
+  const N = Number(parts[1]);
+  const r = Number(parts[2]);
+  const p = Number(parts[3]);
+  const saltHex = parts[4] ?? "";
+  const hashHex = parts[5] ?? "";
+
+  if (
+    !Number.isInteger(N) ||
+    N < 1024 ||
+    N > 65_536 ||
+    (N & (N - 1)) !== 0 ||
+    !Number.isInteger(r) ||
+    r < 1 ||
+    r > 16 ||
+    !Number.isInteger(p) ||
+    p < 1 ||
+    p > 4 ||
+    !/^[0-9a-f]{32,64}$/i.test(saltHex) ||
+    !/^[0-9a-f]{64,128}$/i.test(hashHex)
+  ) {
+    return null;
+  }
+
+  return {
+    N,
+    r,
+    p,
+    salt: Buffer.from(saltHex, "hex"),
+    expected: Buffer.from(hashHex, "hex"),
+  };
+}
+
+/**
+ * Constant-time verification of a 6-digit student card code against its stored scrypt hash.
+ * Always executes a scrypt derivation even when the hash is null/malformed to avoid timing leaks.
+ */
+export async function verifyStudentCardCode(
+  storedHash: string | null | undefined,
+  candidateCode: string,
+): Promise<boolean> {
+  const parsed = storedHash ? parseScryptCardCodeHash(storedHash) : null;
+  const isSixDigits = /^\d{6}$/.test(candidateCode);
+
+  if (!parsed) {
+    await scryptAsync(
+      candidateCode || "000000",
+      DUMMY_CARD_CODE_SALT,
+      CARD_CODE_SCRYPT_PARAMS.keylen,
+      {
+        N: CARD_CODE_SCRYPT_PARAMS.N,
+        r: CARD_CODE_SCRYPT_PARAMS.r,
+        p: CARD_CODE_SCRYPT_PARAMS.p,
+        maxmem: 64 * 1024 * 1024,
+      },
+    );
+    return false;
+  }
+
+  const derived = await scryptAsync(
+    candidateCode,
+    parsed.salt,
+    parsed.expected.length,
+    {
+      N: parsed.N,
+      r: parsed.r,
+      p: parsed.p,
+      maxmem: 64 * 1024 * 1024,
+    },
+  );
+
+  if (derived.length !== parsed.expected.length) {
+    return false;
+  }
+  const matched = crypto.timingSafeEqual(derived, parsed.expected);
+  return isSixDigits && matched;
+}
+
+

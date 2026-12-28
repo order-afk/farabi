@@ -1,7 +1,8 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import {
   barcodeLookupRequestSchema,
+  isStudentBarcodePayload,
   parseBarcode,
   type BarcodeLookupResponse,
   type StudentCardDeskSummary,
@@ -119,6 +120,50 @@ export async function registerBarcodeRoutes(
         parsed.kind === "ASSET_CODE" &&
         !isSensitiveUnknownCode(body.code)
       ) {
+        if (isStudentBarcodePayload(parsed.normalized)) {
+          const studentNumberSuffix = parsed.normalized.slice(3);
+          const [studentRow] = await db
+            .select({
+              studentId: students.id,
+              schoolNumber: students.schoolNumber,
+              firstName: students.firstName,
+              lastName: students.lastName,
+              grade: students.grade,
+              section: students.section,
+              isActive: students.isActive,
+            })
+            .from(students)
+            .where(
+              and(
+                eq(students.schoolId, schoolId),
+                or(
+                  eq(students.cardBarcode, parsed.normalized),
+                  and(
+                    isNull(students.cardBarcode),
+                    sql`upper(${students.schoolNumber}) = ${studentNumberSuffix}`,
+                  ),
+                ),
+              ),
+            )
+            .limit(1);
+
+          if (studentRow) {
+            const student: StudentCardDeskSummary = {
+              id: studentRow.studentId,
+              schoolNumber: studentRow.schoolNumber,
+              fullName: `${studentRow.firstName} ${studentRow.lastName}`.trim(),
+              grade: studentRow.grade,
+              section: studentRow.section,
+              isActive: studentRow.isActive,
+            };
+            const response: BarcodeLookupResponse = {
+              kind: "STUDENT_CARD",
+              student: isAssistant ? toAssistantStudentView(student) : student,
+            };
+            return reply.code(200).send(response);
+          }
+        }
+
         const [copyRow] = await db
           .select(COPY_DETAIL_SELECT_FIELDS)
           .from(copies)

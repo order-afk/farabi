@@ -212,6 +212,21 @@ function buildSafeAuditSummary(
     return `${baseLabel} tamamlandı.`;
   }
 
+  if (action === "STUDENT_BULK_DEACTIVATE") {
+    const deactivatedCount =
+      typeof meta.deactivatedCount === "number" ? meta.deactivatedCount : 0;
+    return `${baseLabel}: ${deactivatedCount} öğrenci pasife alındı.`;
+  }
+
+  if (action === "STUDENT_CARD_CODES_ISSUED_PDF") {
+    const cardCount = typeof meta.cardCount === "number" ? meta.cardCount : 0;
+    const rotatedCount =
+      typeof meta.rotatedCount === "number" ? meta.rotatedCount : 0;
+    return rotatedCount > 0
+      ? `${baseLabel}: ${cardCount} kart basıldı (${rotatedCount} yenilendi).`
+      : `${baseLabel}: ${cardCount} kart basıldı.`;
+  }
+
   const entityLabelTr: Readonly<Record<string, string>> = {
     school: "okul",
     unit: "birim",

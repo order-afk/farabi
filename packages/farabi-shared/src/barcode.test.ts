@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildStudentCardBarcodeBase,
   isBookBarcode,
   isbn10ToIsbn13,
+  isStudentBarcodePayload,
   isValidAssetCode,
   isValidEan13,
   parseBarcode,
@@ -199,4 +201,24 @@ describe("isBookBarcode", () => {
       expect(isBookBarcode(code)).toBe(false);
     },
   );
+});
+
+describe("STD student card barcode helpers", () => {
+  it("recognizes valid uppercase alphanumeric STD payloads and rejects invalid ones", () => {
+    expect(isStudentBarcodePayload("STD1001")).toBe(true);
+    expect(isStudentBarcodePayload(" std2026101 \r\n")).toBe(true);
+    expect(isStudentBarcodePayload("STDSYN0901")).toBe(true);
+    expect(isStudentBarcodePayload("STD")).toBe(false);
+    expect(isStudentBarcodePayload("STD-1001")).toBe(false);
+    expect(isStudentBarcodePayload("FRB-000001")).toBe(false);
+    expect(isStudentBarcodePayload("frb_card_1234567890123456")).toBe(false);
+  });
+
+  it("builds strictly uppercase ASCII alphanumeric STD base payloads without hyphens or diacritics", () => {
+    expect(buildStudentCardBarcodeBase("1001")).toBe("STD1001");
+    expect(buildStudentCardBarcodeBase("SYN-0901")).toBe("STDSYN0901");
+    expect(buildStudentCardBarcodeBase("2026-İçğŞ-04")).toBe("STD2026ICGS04");
+    expect(buildStudentCardBarcodeBase("---")).toBe("STD0");
+    expect(buildStudentCardBarcodeBase("2026-101")).toMatch(/^STD[A-Z0-9]+$/);
+  });
 });

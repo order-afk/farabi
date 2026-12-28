@@ -99,6 +99,13 @@
       "when": 1798140634160,
       "tag": "0013_automatic_covers",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798417550373,
+      "tag": "0014_student_card_codes",
+      "breakpoints": true
     }
   ]
 }

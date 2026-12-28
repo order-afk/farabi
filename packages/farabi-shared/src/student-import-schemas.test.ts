@@ -91,6 +91,87 @@ describe("student-import-schemas", () => {
         expect(result.code).toBe("DUPLICATE_COLUMNS");
       }
     });
+
+    it("accepts flexible e-Okul aliases: Öğrenci No, combined Ad Soyad, and split Sınıf + Şube", () => {
+      const splitClass = validateStudentImportHeaders([
+        "Öğrenci No",
+        "Ad",
+        "Soyad",
+        "Sınıf",
+        "Şube",
+      ]);
+      expect(splitClass.ok).toBe(true);
+      if (splitClass.ok) {
+        expect(splitClass.columnMap).toEqual({
+          schoolNumber: 0,
+          firstName: 1,
+          lastName: 2,
+          grade: 3,
+          section: 4,
+        });
+      }
+
+      const combinedNameAndSplitClass = validateStudentImportHeaders([
+        "ÖĞRENCİ NO",
+        "Ad Soyad",
+        "Sınıf",
+        "Şube",
+      ]);
+      expect(combinedNameAndSplitClass.ok).toBe(true);
+      if (combinedNameAndSplitClass.ok) {
+        expect(combinedNameAndSplitClass.columnMap).toEqual({
+          schoolNumber: 0,
+          fullName: 1,
+          grade: 2,
+          section: 3,
+        });
+      }
+
+      const combinedNameAndClass = validateStudentImportHeaders([
+        "Okul No",
+        "Adı Soyadı",
+        "Sınıf/Şube",
+      ]);
+      expect(combinedNameAndClass.ok).toBe(true);
+      if (combinedNameAndClass.ok) {
+        expect(combinedNameAndClass.columnMap).toEqual({
+          schoolNumber: 0,
+          fullName: 1,
+          gradeSection: 2,
+        });
+      }
+
+      // Rejects mixing Ad Soyad with Ad or Sınıf/Şube with Şube
+      expect(
+        validateStudentImportHeaders([
+          "Okul No",
+          "Ad Soyad",
+          "Ad",
+          "Sınıf / Şube",
+        ]),
+      ).toMatchObject({ ok: false, code: "DUPLICATE_COLUMNS" });
+
+      expect(
+        validateStudentImportHeaders([
+          "Okul No",
+          "Ad",
+          "Soyad",
+          "Sınıf / Şube",
+          "Şube",
+        ]),
+      ).toMatchObject({ ok: false, code: "DUPLICATE_COLUMNS" });
+
+      // Still rejects T.C. Kimlik No under strict KVKK allowlist
+      expect(
+        validateStudentImportHeaders([
+          "Öğrenci No",
+          "Ad Soyad",
+          "Sınıf",
+          "Şube",
+          "T.C. Kimlik No",
+        ]),
+      ).toMatchObject({ ok: false, code: "KVKK_DISALLOWED_COLUMNS" });
+    });
   });
 
   describe("parseGradeSection and formatGradeSection", () => {

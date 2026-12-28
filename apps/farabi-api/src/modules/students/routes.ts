@@ -2,7 +2,9 @@ import multipart from "@fastify/multipart";
 import type { FastifyInstance } from "fastify";
 import {
   STUDENT_IMPORT_MAX_FILE_BYTES,
+  bulkDeactivateStudentsRequestSchema,
   createStudentSchema,
+  issueStudentCardsPdfRequestSchema,
   revokeCardSchema,
   studentCardsPdfQuerySchema,
   studentCardsPdfRequestSchema,
@@ -20,10 +22,12 @@ import {
   previewStudentImportWorkbook,
 } from "./import-service";
 import {
+  bulkDeactivateStudentsByClass,
   createStudent,
   generateStudentCardsPdf,
   getMyLibraryCard,
   getStudentProfile,
+  issueAndGenerateStudentCardsPdf,
   issueStudentCard,
   listStudents,
   resetStudentPassword,
@@ -289,6 +293,49 @@ export async function registerStudentRoutes(
         .header("X-Content-Type-Options", "nosniff")
         .header("Cache-Control", "no-store")
         .send(buffer);
+    },
+  );
+
+  // Staff: transactionally issue/rotate 6-digit card codes and stream A4 2x5 vector Code 128 PDF
+  app.post(
+    "/api/v1/students/cards/issue-pdf",
+    {
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...STAFF_ONLY_ROLES]),
+      ],
+    },
+    async (req, reply) => {
+      const body = issueStudentCardsPdfRequestSchema.parse(req.body ?? {});
+      const { buffer, filename } = await issueAndGenerateStudentCardsPdf(
+        db,
+        req.auth!,
+        body,
+      );
+
+      return reply
+        .code(200)
+        .header("Content-Type", "application/pdf")
+        .header("Content-Disposition", `attachment; filename="${filename}"`)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "no-store")
+        .send(buffer);
+    },
+  );
+
+  // Staff: single-transaction bulk class/section deactivation preserving loan history
+  app.post(
+    "/api/v1/students/bulk-deactivate",
+    {
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...STAFF_ONLY_ROLES]),
+      ],
+    },
+    async (req, reply) => {
+      const body = bulkDeactivateStudentsRequestSchema.parse(req.body ?? {});
+      const result = await bulkDeactivateStudentsByClass(db, req.auth!, body);
+      return reply.code(200).send(result);
     },
   );
 

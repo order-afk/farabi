@@ -13,23 +13,22 @@ export type StudentImportColumnKey =
   | "schoolNumber"
   | "firstName"
   | "lastName"
-  | "gradeSection";
+  | "fullName"
+  | "gradeSection"
+  | "grade"
+  | "section";
 
 export const STUDENT_IMPORT_MAX_ROWS = 2000;
 export const STUDENT_IMPORT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-const REQUIRED_COLUMN_KEYS: readonly StudentImportColumnKey[] = [
-  "schoolNumber",
-  "firstName",
-  "lastName",
-  "gradeSection",
-];
-
-const COLUMN_LABELS_TR: Record<StudentImportColumnKey, StudentImportHeader> = {
+const COLUMN_LABELS_TR: Record<StudentImportColumnKey, string> = {
   schoolNumber: "Okul No",
   firstName: "Ad",
   lastName: "Soyad",
+  fullName: "Ad Soyad",
   gradeSection: "Sınıf / Şube",
+  grade: "Sınıf",
+  section: "Şube",
 };
 
 /**
@@ -55,10 +54,21 @@ export function normalizeStudentImportHeader(raw: string): string {
 const STUDENT_HEADER_ALIAS_MAP: Readonly<Record<string, StudentImportColumnKey>> =
   {
     "okul no": "schoolNumber",
+    "okul numarasi": "schoolNumber",
+    "ogrenci no": "schoolNumber",
+    "ogrenci numarasi": "schoolNumber",
     ad: "firstName",
+    adi: "firstName",
     soyad: "lastName",
+    soyadi: "lastName",
+    "ad soyad": "fullName",
+    "adi soyadi": "fullName",
+    "ad ve soyad": "fullName",
+    "ogrenci ad soyad": "fullName",
+    "ogrenci adi soyadi": "fullName",
     "sinif sube": "gradeSection",
     sinif: "gradeSection",
+    sube: "section",
   };
 
 /**
@@ -75,10 +85,20 @@ export function resolveStudentImportColumnKey(
   return STUDENT_HEADER_ALIAS_MAP[normalized] ?? null;
 }
 
+export interface StudentImportColumnMap {
+  schoolNumber: number;
+  firstName?: number;
+  lastName?: number;
+  fullName?: number;
+  gradeSection?: number;
+  grade?: number;
+  section?: number;
+}
+
 export type StudentHeaderValidationResult =
   | {
       ok: true;
-      columnMap: Record<StudentImportColumnKey, number>;
+      columnMap: StudentImportColumnMap;
     }
   | {
       ok: false;
@@ -92,8 +112,10 @@ export type StudentHeaderValidationResult =
     };
 
 /**
- * Enforces the strict KVKK 4-column allowlist on row 1 of the uploaded Excel sheet.
- * Rejects any file containing extra/unrecognized columns before any data rows are processed.
+ * Enforces the strict KVKK allowlist on row 1 of the uploaded Excel sheet, supporting
+ * both the canonical 4-column template and flexible e-Okul aliases (`Öğrenci No`,
+ * combined `Ad Soyad`, or split `Sınıf` + `Şube`). Rejects any extra/unrecognized
+ * columns before any data rows are processed.
  */
 export function validateStudentImportHeaders(
   rawHeaders: readonly string[],
@@ -102,24 +124,42 @@ export function validateStudentImportHeaders(
   const duplicateColumns: string[] = [];
   const columnMap = new Map<StudentImportColumnKey, number>();
 
+  const normalizedEntries: Array<{
+    colIdx: number;
+    trimmed: string;
+    normalized: string;
+    key: StudentImportColumnKey | null;
+  }> = [];
+
   for (let colIdx = 0; colIdx < rawHeaders.length; colIdx += 1) {
     const trimmed = (rawHeaders[colIdx] ?? "").replace(/\uFEFF/g, "").trim();
     if (!trimmed) {
       continue;
     }
+    const normalized = normalizeStudentImportHeader(trimmed);
+    const key = normalized ? (STUDENT_HEADER_ALIAS_MAP[normalized] ?? null) : null;
+    normalizedEntries.push({ colIdx, trimmed, normalized, key });
+  }
 
-    const key = resolveStudentImportColumnKey(trimmed);
-    if (!key) {
-      extraColumns.push(trimmed);
+  const hasSplitSection = normalizedEntries.some((e) => e.key === "section");
+
+  for (const entry of normalizedEntries) {
+    if (!entry.key) {
+      extraColumns.push(entry.trimmed);
       continue;
     }
 
-    if (columnMap.has(key)) {
-      duplicateColumns.push(COLUMN_LABELS_TR[key]);
+    // When both `Sınıf` and `Şube` are present, treat `Sınıf` as split `grade`;
+    // when `Şube` is absent, keep legacy `Sınıf` -> combined `gradeSection` mapping.
+    const effectiveKey: StudentImportColumnKey =
+      entry.normalized === "sinif" && hasSplitSection ? "grade" : entry.key;
+
+    if (columnMap.has(effectiveKey)) {
+      duplicateColumns.push(COLUMN_LABELS_TR[effectiveKey]);
       continue;
     }
 
-    columnMap.set(key, colIdx);
+    columnMap.set(effectiveKey, entry.colIdx);
   }
 
   if (extraColumns.length > 0) {
@@ -127,8 +167,22 @@ export function validateStudentImportHeaders(
       ok: false,
       code: "KVKK_DISALLOWED_COLUMNS",
       extraColumns,
-      message: `KVKK veri minimizasyonu gereği yalnızca 4 sütuna izin verilir: ${STUDENT_IMPORT_HEADERS.join(", ")}. İzin verilmeyen sütun(lar) tespit edildiği için dosya işlenmeden reddedildi.`,
+      message: `KVKK veri minimizasyonu gereği yalnızca izin verilen 4 sütun bilgisi kabul edilir: ${STUDENT_IMPORT_HEADERS.join(", ")} (veya Öğrenci No / Ad Soyad / ayrı Sınıf ve Şube). İzin verilmeyen sütun(lar) tespit edildiği için dosya işlenmeden reddedildi.`,
     };
+  }
+
+  if (
+    columnMap.has("fullName") &&
+    (columnMap.has("firstName") || columnMap.has("lastName"))
+  ) {
+    duplicateColumns.push("Ad Soyad");
+  }
+
+  if (
+    columnMap.has("gradeSection") &&
+    (columnMap.has("grade") || columnMap.has("section"))
+  ) {
+    duplicateColumns.push("Sınıf / Şube");
   }
 
   if (duplicateColumns.length > 0) {
@@ -139,27 +193,62 @@ export function validateStudentImportHeaders(
     };
   }
 
-  const missingColumns = REQUIRED_COLUMN_KEYS.filter(
-    (key) => !columnMap.has(key),
-  ).map((key) => COLUMN_LABELS_TR[key]);
+  const missingColumns: string[] = [];
+  if (!columnMap.has("schoolNumber")) {
+    missingColumns.push(COLUMN_LABELS_TR.schoolNumber);
+  }
+  if (!columnMap.has("fullName")) {
+    if (!columnMap.has("firstName")) {
+      missingColumns.push(COLUMN_LABELS_TR.firstName);
+    }
+    if (!columnMap.has("lastName")) {
+      missingColumns.push(COLUMN_LABELS_TR.lastName);
+    }
+  }
+  if (!columnMap.has("gradeSection")) {
+    if (columnMap.has("grade") && !columnMap.has("section")) {
+      missingColumns.push(COLUMN_LABELS_TR.section);
+    } else if (!columnMap.has("grade") && columnMap.has("section")) {
+      missingColumns.push(COLUMN_LABELS_TR.grade);
+    } else if (!columnMap.has("grade") && !columnMap.has("section")) {
+      missingColumns.push(COLUMN_LABELS_TR.gradeSection);
+    }
+  }
 
   if (missingColumns.length > 0) {
     return {
       ok: false,
       code: "MISSING_REQUIRED_COLUMNS",
       missingColumns,
-      message: `Eksik zorunlu sütun başlığı: ${missingColumns.join(", ")}. Yalnızca şu 4 sütun kullanılmalıdır: ${STUDENT_IMPORT_HEADERS.join(", ")}.`,
+      message: `Eksik zorunlu sütun başlığı: ${missingColumns.join(", ")}. İzin verilen sütunlar: ${STUDENT_IMPORT_HEADERS.join(", ")} (veya Öğrenci No, Ad Soyad, ayrı Sınıf ve Şube).`,
     };
+  }
+
+  const resultMap: StudentImportColumnMap = {
+    schoolNumber: columnMap.get("schoolNumber")!,
+  };
+  if (columnMap.has("firstName")) {
+    resultMap.firstName = columnMap.get("firstName")!;
+  }
+  if (columnMap.has("lastName")) {
+    resultMap.lastName = columnMap.get("lastName")!;
+  }
+  if (columnMap.has("fullName")) {
+    resultMap.fullName = columnMap.get("fullName")!;
+  }
+  if (columnMap.has("gradeSection")) {
+    resultMap.gradeSection = columnMap.get("gradeSection")!;
+  }
+  if (columnMap.has("grade")) {
+    resultMap.grade = columnMap.get("grade")!;
+  }
+  if (columnMap.has("section")) {
+    resultMap.section = columnMap.get("section")!;
   }
 
   return {
     ok: true,
-    columnMap: {
-      schoolNumber: columnMap.get("schoolNumber")!,
-      firstName: columnMap.get("firstName")!,
-      lastName: columnMap.get("lastName")!,
-      gradeSection: columnMap.get("gradeSection")!,
-    },
+    columnMap: resultMap,
   };
 }
 

@@ -289,4 +289,14 @@ test.describe("Every modal dialog takes, keeps and returns the keyboard focus", 
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
   });
+
+  test("bulk class deactivation dialog on StudentsPage", async ({ page }) => {
+    await login(page, "synthetic.librarian");
+    await page.getByTestId("nav-students").click();
+    await expect(page.getByTestId("students-table")).toBeVisible();
+    await checkDialog(page, {
+      name: "Sınıf / Şube Toplu Pasife Alma",
+      trigger: page.getByTestId("bulk-deactivate-open-btn"),
+    });
+  });
 });

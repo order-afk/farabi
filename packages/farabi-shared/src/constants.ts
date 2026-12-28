@@ -1,4 +1,5 @@
 export const STUDENT_CARD_PREFIX = "frb_card_" as const;
+export const STUDENT_BARCODE_PREFIX = "STD" as const;
 
 export const MEB_DEFAULT_SETTINGS = {
   loanDays: 15,

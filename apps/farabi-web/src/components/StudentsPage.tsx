@@ -6,13 +6,16 @@ import {
   type FormEvent,
 } from "react";
 import type {
+  IssueStudentCardsPdfRequest,
   StudentDetailDto,
   StudentPasswordResetResponse,
 } from "@farabi/shared";
-import { formatApiError } from "../lib/api-client";
+import { ApiClientError, formatApiError } from "../lib/api-client";
 import {
+  bulkDeactivateStudents,
   createStudent,
   downloadStudentCardsPdf,
+  issueAndDownloadStudentCardsPdf,
   issueStudentCard,
   listStudents,
   resetStudentPassword,
@@ -97,6 +100,32 @@ export default function StudentsPage() {
   // Row / PDF busy indicators
   const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [issuingCardCodesPdf, setIssuingCardCodesPdf] = useState(false);
+
+  // Reprint confirmation modal state (shown when target students already have a 6-digit card code)
+  const [reprintConfirm, setReprintConfirm] = useState<{
+    payload: IssueStudentCardsPdfRequest;
+    alreadyIssuedCount: number;
+    totalCount: number;
+    label: string;
+    returnToMenu: boolean;
+  } | null>(null);
+  const [reprintError, setReprintError] = useState<string | null>(null);
+  const issueActionButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Bulk class/section deactivation modal state
+  const [showBulkDeactivateModal, setShowBulkDeactivateModal] = useState(false);
+  const [bulkDeactivateScope, setBulkDeactivateScope] = useState<
+    "gradeSection" | "grade"
+  >("gradeSection");
+  const [bulkDeactivateGradeSection, setBulkDeactivateGradeSection] =
+    useState("");
+  const [bulkDeactivateGrade, setBulkDeactivateGrade] = useState("");
+  const [bulkDeactivating, setBulkDeactivating] = useState(false);
+  const [bulkDeactivateError, setBulkDeactivateError] = useState<string | null>(
+    null,
+  );
+  const bulkDeactivateTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Compact row actions popover menu state (fixed-positioned to avoid clipping inside overflow-x-auto)
   const [openMenu, setOpenMenu] = useState<{
@@ -120,6 +149,8 @@ export default function StudentsPage() {
   const editLockRef = useRef(false);
   const cardActionLockRef = useRef(false);
   const pdfLockRef = useRef(false);
+  const issueCardCodesPdfLockRef = useRef(false);
+  const bulkDeactivateLockRef = useRef(false);
   const resetLockRef = useRef(false);
   const latestLoadRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -129,6 +160,17 @@ export default function StudentsPage() {
     setResetResult(null);
     setResetError(null);
     setResetSubmitting(false);
+  }, []);
+
+  const closeReprintModal = useCallback(() => {
+    setReprintConfirm(null);
+    setReprintError(null);
+  }, []);
+
+  const closeBulkDeactivateModal = useCallback(() => {
+    setShowBulkDeactivateModal(false);
+    setBulkDeactivateError(null);
+    setBulkDeactivating(false);
   }, []);
 
   useEffect(() => {
@@ -431,6 +473,123 @@ export default function StudentsPage() {
     }
   };
 
+  const executeIssueCardCodesPdf = async (
+    payload: IssueStudentCardsPdfRequest,
+    label: string,
+    returnToMenu = false,
+  ) => {
+    if (issueCardCodesPdfLockRef.current) {
+      return;
+    }
+    issueCardCodesPdfLockRef.current = true;
+    setIssuingCardCodesPdf(true);
+    setErrorMessage(null);
+    setReprintError(null);
+    try {
+      const file = await issueAndDownloadStudentCardsPdf(payload);
+      triggerBrowserDownload(file);
+      setReprintConfirm(null);
+      setStatusMessage(
+        `${label} için A4 2×5 kütüphane kartı PDF dosyası üretildi ve indirildi: ${file.filename}`,
+      );
+      await loadStudents();
+    } catch (err) {
+      if (
+        err instanceof ApiClientError &&
+        err.status === 409 &&
+        err.code === "CARD_CODE_REPRINT_CONFIRMATION_REQUIRED" &&
+        !payload.confirmReprint
+      ) {
+        const details =
+          typeof err.details === "object" && err.details !== null
+            ? (err.details as {
+                alreadyIssuedCount?: number;
+                totalCount?: number;
+              })
+            : {};
+        const alreadyIssuedCount =
+          typeof details.alreadyIssuedCount === "number"
+            ? details.alreadyIssuedCount
+            : 1;
+        const totalCount =
+          typeof details.totalCount === "number"
+            ? details.totalCount
+            : alreadyIssuedCount;
+        setReprintConfirm({
+          payload: { ...payload, confirmReprint: true },
+          alreadyIssuedCount,
+          totalCount,
+          label,
+          returnToMenu,
+        });
+      } else if (payload.confirmReprint) {
+        setReprintError(
+          formatApiError(
+            err,
+            "Öğrenci kütüphane kartı PDF dosyası oluşturulamadı.",
+          ),
+        );
+      } else {
+        setErrorMessage(
+          formatApiError(
+            err,
+            "Öğrenci kütüphane kartı PDF dosyası oluşturulamadı.",
+          ),
+        );
+      }
+    } finally {
+      issueCardCodesPdfLockRef.current = false;
+      setIssuingCardCodesPdf(false);
+    }
+  };
+
+  const handleBulkDeactivateSubmit = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    if (bulkDeactivateLockRef.current) {
+      return;
+    }
+    const payload =
+      bulkDeactivateScope === "gradeSection"
+        ? { gradeSection: bulkDeactivateGradeSection.trim() || undefined }
+        : { grade: bulkDeactivateGrade.trim() || undefined };
+
+    if (!payload.gradeSection && !payload.grade) {
+      setBulkDeactivateError(
+        "Pasife alınacak sınıf veya sınıf/şube seçilmelidir.",
+      );
+      return;
+    }
+
+    bulkDeactivateLockRef.current = true;
+    setBulkDeactivating(true);
+    setBulkDeactivateError(null);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const result = await bulkDeactivateStudents(payload);
+      const classLabel = result.section
+        ? `${result.grade}/${result.section}`
+        : `${result.grade}. sınıf`;
+      setShowBulkDeactivateModal(false);
+      setBulkDeactivateGradeSection("");
+      setBulkDeactivateGrade("");
+      setStatusMessage(
+        `${classLabel} toplu pasife alma tamamlandı: ${result.deactivatedCount} öğrenci pasife alındı, ${result.revokedCardsCount} kart iptal edildi.`,
+      );
+      setPage(1);
+      await loadStudents();
+    } catch (err) {
+      setBulkDeactivateError(
+        formatApiError(err, "Sınıf toplu pasife alma işlemi tamamlanamadı."),
+      );
+    } finally {
+      bulkDeactivateLockRef.current = false;
+      setBulkDeactivating(false);
+    }
+  };
+
   const toggleSelectStudent = (studentId: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -503,6 +662,69 @@ export default function StudentsPage() {
                 : cardPdfGradeSection
                   ? `${cardPdfGradeSection} Kart PDF İndir`
                   : "Seçili / Sınıf Kart PDF İndir"}
+          </button>
+
+          <button
+            type="button"
+            disabled={issuingCardCodesPdf}
+            onClick={(e) => {
+              issueActionButtonRef.current = e.currentTarget;
+              void executeIssueCardCodesPdf(
+                { mode: "unissued" },
+                "Kartsız aktif öğrenciler",
+              );
+            }}
+            data-testid="issue-unissued-cards-pdf-btn"
+            className="farabi-btn-secondary px-3 py-1.5 text-sm"
+          >
+            {issuingCardCodesPdf ? "Kartlar Basılıyor..." : "Kartsızlara Kart Bas"}
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              issuingCardCodesPdf ||
+              (selectedIds.size === 0 && !cardPdfGradeSection)
+            }
+            onClick={(e) => {
+              issueActionButtonRef.current = e.currentTarget;
+              if (selectedIds.size > 0) {
+                void executeIssueCardCodesPdf(
+                  { mode: "selected", studentIds: [...selectedIds] },
+                  `Seçili ${selectedIds.size} öğrenci`,
+                );
+              } else if (cardPdfGradeSection) {
+                void executeIssueCardCodesPdf(
+                  { mode: "class", gradeSection: cardPdfGradeSection },
+                  `${cardPdfGradeSection} sınıfı`,
+                );
+              }
+            }}
+            data-testid="issue-cards-pdf-btn"
+            title="Seçili öğrenciler veya sınıf için kart kodlu A4 PDF bas"
+            className="farabi-btn-secondary px-3 py-1.5 text-sm tabular-nums"
+          >
+            {selectedIds.size > 0
+              ? `Seçili Kart Bas (${selectedIds.size})`
+              : cardPdfGradeSection
+                ? `${cardPdfGradeSection} Kart Bas`
+                : "Sınıf / Seçili Kart Bas"}
+          </button>
+
+          <button
+            ref={bulkDeactivateTriggerRef}
+            type="button"
+            onClick={() => {
+              setBulkDeactivateError(null);
+              setBulkDeactivateGradeSection(
+                cardPdfGradeSection || gradeSections[0] || "",
+              );
+              setShowBulkDeactivateModal(true);
+            }}
+            data-testid="bulk-deactivate-open-btn"
+            className="farabi-btn-secondary px-3 py-1.5 text-sm"
+          >
+            Sınıfı Pasife Al
           </button>
 
           <button
@@ -1025,24 +1247,38 @@ export default function StudentsPage() {
                       {student.activeLoanCount}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <span
-                        className="rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap tabular-nums"
-                        style={
-                          hasActiveCard
-                            ? {
-                                backgroundColor: "var(--farabi-teal-soft)",
-                                color: "var(--farabi-teal-text)",
-                              }
-                            : {
-                                backgroundColor: "var(--farabi-gold-soft)",
-                                color: "var(--farabi-gold-text)",
-                              }
-                        }
-                      >
-                        {hasActiveCard
-                          ? `Aktif Kart (${student.activeCard!.maskedToken})`
-                          : "Kart Yok / İptal"}
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span
+                          className="rounded px-2 py-0.5 text-xs font-bold whitespace-nowrap tabular-nums"
+                          style={
+                            hasActiveCard
+                              ? {
+                                  backgroundColor: "var(--farabi-teal-soft)",
+                                  color: "var(--farabi-teal-text)",
+                                }
+                              : {
+                                  backgroundColor: "var(--farabi-gold-soft)",
+                                  color: "var(--farabi-gold-text)",
+                                }
+                          }
+                        >
+                          {hasActiveCard
+                            ? `Aktif Kart (${student.activeCard!.maskedToken})`
+                            : "Kart Yok / İptal"}
+                        </span>
+                        {student.hasCardCode && (
+                          <span
+                            data-testid="student-card-code-badge"
+                            className="rounded px-2 py-0.5 text-[11px] font-semibold font-mono whitespace-nowrap tabular-nums"
+                            style={{
+                              backgroundColor: "var(--farabi-primary-soft)",
+                              color: "var(--farabi-primary-text)",
+                            }}
+                          >
+                            Kart Kodu: {student.cardBarcode ?? "Tanımlı"}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap no-print">
                       <div className="inline-flex items-center justify-end gap-1.5">
@@ -1139,6 +1375,29 @@ export default function StudentsPage() {
             color: "var(--farabi-text)",
           }}
         >
+          {openMenu.student.isActive && (
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="reprint-card-code-btn"
+              onClick={() => {
+                const target = openMenu.student;
+                setOpenMenu(null);
+                void executeIssueCardCodesPdf(
+                  { mode: "selected", studentIds: [target.id] },
+                  `${target.fullName} (${target.schoolNumber})`,
+                  true,
+                );
+              }}
+              className="w-full text-left px-3 py-2 text-xs font-semibold cursor-pointer"
+              style={{
+                color: "var(--farabi-primary-text)",
+                backgroundColor: "transparent",
+              }}
+            >
+              Kartı Yenile &amp; Bas
+            </button>
+          )}
           {openMenu.student.activeCard !== null && (
             <button
               type="button"
@@ -1313,6 +1572,252 @@ export default function StudentsPage() {
               />
             </div>
           )}
+        </ModalDialog>
+      )}
+
+      {reprintConfirm && (
+        <ModalDialog
+          labelledBy="reprint-card-code-modal-title"
+          onClose={closeReprintModal}
+          busy={issuingCardCodesPdf}
+          returnFocusRef={
+            reprintConfirm.returnToMenu ? menuButtonRef : issueActionButtonRef
+          }
+          testId="reprint-confirm-modal"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <h2
+              id="reprint-card-code-modal-title"
+              className="text-base font-bold"
+            >
+              Kart Kodunu Yenile ve Yeniden Bas
+            </h2>
+            <button
+              type="button"
+              onClick={closeReprintModal}
+              disabled={issuingCardCodesPdf}
+              data-testid="reprint-confirm-modal-close"
+              className="farabi-btn-secondary px-2 py-0.5 text-xs no-print"
+            >
+              Kapat
+            </button>
+          </div>
+
+          {reprintError && (
+            <div
+              role="alert"
+              className="rounded border p-2.5 text-sm"
+              style={{
+                backgroundColor: "var(--farabi-danger-soft)",
+                borderColor: "var(--farabi-danger)",
+                color: "var(--farabi-danger-text)",
+              }}
+            >
+              {reprintError}
+            </div>
+          )}
+
+          <div className="space-y-4">
+            <div
+              className="rounded border p-3 text-sm"
+              style={{
+                backgroundColor: "var(--farabi-gold-soft)",
+                borderColor: "var(--farabi-gold)",
+                color: "var(--farabi-gold-text)",
+              }}
+            >
+              <strong>Uyarı:</strong>{" "}
+              <span className="tabular-nums">
+                {reprintConfirm.alreadyIssuedCount}
+              </span>{" "}
+              öğrencinin mevcut 6 haneli kart kodu zaten tanımlı. Yeniden basım
+              onaylandığında önceki 6 haneli kart kodları{" "}
+              <strong>anında geçersiz olacak</strong> ve yeni kart kodları içeren
+              A4 PDF dosyası indirilecektir.
+            </div>
+
+            <p
+              className="text-sm tabular-nums"
+              style={{ color: "var(--farabi-text-muted)" }}
+            >
+              Kapsam:{" "}
+              <strong style={{ color: "var(--farabi-text)" }}>
+                {reprintConfirm.label}
+              </strong>{" "}
+              (toplam {reprintConfirm.totalCount} kart).
+            </p>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeReprintModal}
+                disabled={issuingCardCodesPdf}
+                className="farabi-btn-secondary px-3 py-1.5 text-sm"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void executeIssueCardCodesPdf(
+                    reprintConfirm.payload,
+                    reprintConfirm.label,
+                    reprintConfirm.returnToMenu,
+                  )
+                }
+                disabled={issuingCardCodesPdf}
+                data-testid="confirm-reprint-card-code-btn"
+                className="farabi-btn-primary px-3.5 py-1.5 text-sm font-bold"
+              >
+                {issuingCardCodesPdf
+                  ? "Kartlar Basılıyor..."
+                  : "Onayla ve Yeniden Bas"}
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
+
+      {showBulkDeactivateModal && (
+        <ModalDialog
+          labelledBy="bulk-deactivate-modal-title"
+          onClose={closeBulkDeactivateModal}
+          busy={bulkDeactivating}
+          returnFocusRef={bulkDeactivateTriggerRef}
+          testId="bulk-deactivate-modal"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <h2
+              id="bulk-deactivate-modal-title"
+              className="text-base font-bold"
+            >
+              Sınıf / Şube Toplu Pasife Alma
+            </h2>
+            <button
+              type="button"
+              onClick={closeBulkDeactivateModal}
+              disabled={bulkDeactivating}
+              data-testid="bulk-deactivate-modal-close"
+              className="farabi-btn-secondary px-2 py-0.5 text-xs no-print"
+            >
+              Kapat
+            </button>
+          </div>
+
+          {bulkDeactivateError && (
+            <div
+              role="alert"
+              data-testid="bulk-deactivate-error"
+              className="rounded border p-2.5 text-sm"
+              style={{
+                backgroundColor: "var(--farabi-danger-soft)",
+                borderColor: "var(--farabi-danger)",
+                color: "var(--farabi-danger-text)",
+              }}
+            >
+              {bulkDeactivateError}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleBulkDeactivateSubmit}
+            className="space-y-4"
+            aria-label="Sınıf / Şube Toplu Pasife Alma Formu"
+          >
+            <p className="text-sm" style={{ color: "var(--farabi-text-muted)" }}>
+              Seçilen sınıftaki aktif öğrenciler tek işlemde pasife alınır; mevcut
+              kart kodları ve oturumlar kapatılır. Ödünç geçmişi korunur; üzerinde
+              iade edilmemiş kitabı olan öğrenci varsa işlem iptal edilir.
+            </p>
+
+            <div className="flex flex-wrap gap-3 text-sm">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="bulk-deactivate-scope"
+                  value="gradeSection"
+                  checked={bulkDeactivateScope === "gradeSection"}
+                  onChange={() => setBulkDeactivateScope("gradeSection")}
+                />
+                <span>Sınıf / Şube</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="bulk-deactivate-scope"
+                  value="grade"
+                  checked={bulkDeactivateScope === "grade"}
+                  onChange={() => setBulkDeactivateScope("grade")}
+                />
+                <span>Tüm Sınıf Düzeyi (örn. 12)</span>
+              </label>
+            </div>
+
+            {bulkDeactivateScope === "gradeSection" ? (
+              <div>
+                <label
+                  htmlFor="bulk-deactivate-class-select"
+                  className="block text-xs font-semibold mb-1"
+                >
+                  Pasife Alınacak Sınıf / Şube *
+                </label>
+                <select
+                  id="bulk-deactivate-class-select"
+                  data-testid="bulk-deactivate-class-select"
+                  value={bulkDeactivateGradeSection}
+                  onChange={(e) => setBulkDeactivateGradeSection(e.target.value)}
+                  className="farabi-input w-full px-3 py-1.5 text-sm"
+                  required
+                >
+                  <option value="">Sınıf / Şube seçin...</option>
+                  {gradeSections.map((gs) => (
+                    <option key={gs} value={gs}>
+                      {gs}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="bulk-deactivate-grade-input"
+                  className="block text-xs font-semibold mb-1"
+                >
+                  Pasife Alınacak Sınıf Düzeyi *
+                </label>
+                <input
+                  id="bulk-deactivate-grade-input"
+                  type="text"
+                  maxLength={16}
+                  required
+                  placeholder="Örn. 12"
+                  value={bulkDeactivateGrade}
+                  onChange={(e) => setBulkDeactivateGrade(e.target.value)}
+                  data-testid="bulk-deactivate-grade-input"
+                  className="farabi-input w-full px-3 py-1.5 text-sm tabular-nums"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeBulkDeactivateModal}
+                disabled={bulkDeactivating}
+                className="farabi-btn-secondary px-3 py-1.5 text-sm"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="submit"
+                disabled={bulkDeactivating}
+                data-testid="confirm-bulk-deactivate-btn"
+                className="farabi-btn-primary px-3.5 py-1.5 text-sm font-bold"
+              >
+                {bulkDeactivating ? "Pasife Alınıyor..." : "Sınıfı Pasife Al"}
+              </button>
+            </div>
+          </form>
         </ModalDialog>
       )}
     </section>

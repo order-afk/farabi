@@ -3,6 +3,7 @@ import {
   COPY_CONDITIONS,
   COPY_CONDITION_LABELS_TR,
   isBookBarcode,
+  isStudentBarcodePayload,
   parseBarcode,
   type CopyCondition,
   type ReservationDto,
@@ -225,10 +226,14 @@ export default function CirculationDeskPage({
     copyInputRef.current?.focus();
   };
 
-  /** After a request: moves on to the book field, unless another scan is already being typed. */
+  /** After selecting a student: moves focus to the book barcode field unless another value is being typed. */
   const leaveEmptyStudentField = useCallback(() => {
     const field = studentInputRef.current;
-    if (field && document.activeElement === field && field.value === "") {
+    const active = document.activeElement;
+    if (
+      (field && active === field && field.value === "") ||
+      active === document.body
+    ) {
       copyInputRef.current?.focus();
     }
   }, []);
@@ -243,6 +248,13 @@ export default function CirculationDeskPage({
     setPromotedReservation(null);
     try {
       const lookup = await lookupBarcode(cardToken);
+      if (lookup.kind === "ASSET_CODE" && lookup.copy) {
+        setFeedback({
+          tone: "error",
+          message: BOOK_IN_STUDENT_FIELD_MESSAGE,
+        });
+        return;
+      }
       if (lookup.kind !== "STUDENT_CARD") {
         setFeedback({
           tone: "warning",
@@ -453,13 +465,107 @@ export default function CirculationDeskPage({
     [appendLog, clearMissedScan],
   );
 
+  /**
+   * Resolves a scanned `STD...` barcode via POST /api/v1/barcode/lookup.
+   * Selects the student immediately (keeping focus ready for the book barcode) or falls
+   * back to copy checkout/return if the school has a legacy copy with that asset code.
+   */
+  const resolveStudentBarcodeOrCopy = useCallback(
+    async (normalizedCode: string, scanMode: DeskMode) => {
+      if (inFlightRef.current) {
+        return;
+      }
+      inFlightRef.current = true;
+      setBusy(true);
+      setFeedback(null);
+      setPromotedReservation(null);
+      let fallbackCopyAsset: string | null = null;
+      try {
+        const lookup = await lookupBarcode(normalizedCode);
+        if (lookup.kind === "STUDENT_CARD") {
+          if (scanMode === "return") {
+            setFeedback({
+              tone: "warning",
+              message:
+                "İade modunda öğrenci kartı değil, kitabın demirbaş barkodunu okutun.",
+            });
+            return;
+          }
+          const student: StudentCardDeskSummary = lookup.student;
+          if (!student.isActive) {
+            setFeedback({
+              tone: "error",
+              message: `${student.fullName} (${student.schoolNumber}) pasif durumda; ödünç verilemez.`,
+            });
+            return;
+          }
+          setBorrower({
+            kind: "card",
+            studentId: student.id,
+            fullName: student.fullName,
+            schoolNumber: student.schoolNumber,
+            grade: student.grade,
+            section: student.section,
+            isActive: student.isActive,
+          });
+          setStudentInput("");
+          setFeedback({
+            tone: "success",
+            message: `Öğrenci seçildi: ${student.fullName} (${student.schoolNumber}). Şimdi kitabın demirbaş barkodunu okutun.`,
+          });
+          clearMissedScan(normalizedCode);
+          leaveEmptyStudentField();
+          return;
+        }
+        if (lookup.kind === "ASSET_CODE" && lookup.copy) {
+          fallbackCopyAsset = lookup.normalizedCode;
+        } else {
+          setFeedback({
+            tone: "warning",
+            message:
+              "Bu öğrenci kart barkodu okulunuzda kayıtlı bir öğrenciyle eşleşmedi.",
+          });
+        }
+      } catch (err) {
+        setFeedback({
+          tone: "error",
+          message: formatApiError(
+            err,
+            "Öğrenci kartı sorgulanırken bir hata oluştu.",
+          ),
+        });
+      } finally {
+        inFlightRef.current = false;
+        setBusy(false);
+      }
+
+      if (fallbackCopyAsset) {
+        if (scanMode === "return") {
+          await performReturn(fallbackCopyAsset, returnCondition);
+        } else {
+          await performCheckout(fallbackCopyAsset);
+        }
+      }
+    },
+    [
+      clearMissedScan,
+      leaveEmptyStudentField,
+      performCheckout,
+      performReturn,
+      returnCondition,
+    ],
+  );
+
   /** Student field and student camera. Returns true if the student was selected at once. */
   const handleStudentCode = (rawCode: string): boolean => {
     if (refuseWhileBusy(rawCode)) {
       return false;
     }
     const parsed = parseBarcode(rawCode);
-    if (parsed.kind === "STUDENT_CARD") {
+    if (
+      parsed.kind === "STUDENT_CARD" ||
+      isStudentBarcodePayload(parsed.normalized)
+    ) {
       void resolveStudentFromCard(parsed.normalized);
       return false;
     }
@@ -504,6 +610,11 @@ export default function CirculationDeskPage({
       return;
     }
 
+    if (isStudentBarcodePayload(parsed.normalized)) {
+      void resolveStudentBarcodeOrCopy(parsed.normalized, mode);
+      return;
+    }
+
     if (mode === "return") {
       if (parsed.kind === "STUDENT_CARD") {
         setFeedback({
@@ -525,7 +636,10 @@ export default function CirculationDeskPage({
 
     let target = borrower;
     if (!target && typedStudent) {
-      if (parseBarcode(typedStudent).kind === "STUDENT_CARD") {
+      if (
+        parseBarcode(typedStudent).kind === "STUDENT_CARD" ||
+        isStudentBarcodePayload(typedStudent)
+      ) {
         setFeedback({
           tone: "warning",
           message:
