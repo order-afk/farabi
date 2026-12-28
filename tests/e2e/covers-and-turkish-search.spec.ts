@@ -61,24 +61,23 @@ test.describe("Book covers and Turkish search", () => {
     expect(res.status()).toBe(200);
   }
 
-  async function openStudentCatalog(page: Page) {
-    await page.goto("/");
-    await page.getByTestId("login-username").fill("synthetic.student");
-    await page.getByTestId("login-password").fill(PASSWORD);
-    await page.getByTestId("login-submit").click();
-    await page.getByTestId("nav-browse").click();
+  async function openKiosk(page: Page) {
+    await page.goto(`/?kiosk=${SCHOOL_CODE}`);
+    await expect(page.getByTestId("kiosk-page")).toBeVisible();
   }
 
-  async function searchCatalog(page: Page, query: string) {
-    await page.getByTestId("catalog-search").fill(query);
-    await page.getByTestId("catalog-search-submit").click();
-    await expect(page.getByTestId("discovery-book-card")).toHaveCount(TITLE_COUNT);
+  async function searchKiosk(page: Page, query: string) {
+    await page.getByTestId("kiosk-search-input").fill(query);
+    await page.getByTestId("kiosk-search-submit").click();
+    await expect(page.getByTestId("kiosk-result-card")).toHaveCount(
+      TITLE_COUNT,
+    );
   }
 
-  const card = (page: Page, testId: string, title: Title) =>
-    page.getByTestId(testId).filter({ hasText: title.name });
-  const imageWidth = (page: Page, testId: string, title: Title) =>
-    card(page, testId, title)
+  const cardFor = (page: Page, title: Title) =>
+    page.getByTestId("kiosk-result-card").filter({ hasText: title.name });
+  const imageWidth = (page: Page, title: Title) =>
+    cardFor(page, title)
       .getByTestId("book-cover-image")
       .evaluate((img: HTMLImageElement) => img.naturalWidth);
 
@@ -96,27 +95,30 @@ test.describe("Book covers and Turkish search", () => {
     return { fromServer: titlesWhere(false), fromCache: titlesWhere(true) };
   }
 
-  test("student catalog loads covers as they come into view, caches them and follows changes", async ({
+  test("kiosk loads covers as they come into view, caches them and follows changes", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1024, height: 500 });
-    await openStudentCatalog(page);
+    await page.setViewportSize({ width: 390, height: 420 });
+    await openKiosk(page);
     const [withoutCover, ...withCover] = titles;
     for (const title of withCover) await putCover(page, title, 40);
 
     // Typed in lower case, stored in capitals.
-    await searchCatalog(page, "ışığın çocukları");
+    await searchKiosk(page, "ışığın çocukları");
     const newest = withCover.at(-1)!;
     const oldest = withCover[0]!;
-    await expect.poll(() => imageWidth(page, "discovery-book-card", newest)).toBe(40);
+    await expect.poll(() => imageWidth(page, newest)).toBe(40);
     const firstScreen = (await coverLoads(page)).fromServer;
     expect(firstScreen).toContain(newest);
     expect(firstScreen).not.toContain(oldest);
 
-    await card(page, "discovery-book-card", oldest).scrollIntoViewIfNeeded();
-    await expect.poll(() => imageWidth(page, "discovery-book-card", oldest)).toBe(40);
+    const unchanged = withCover.at(-3)!;
+    await cardFor(page, unchanged).scrollIntoViewIfNeeded();
+    await expect.poll(() => imageWidth(page, unchanged)).toBe(40);
+    await cardFor(page, oldest).scrollIntoViewIfNeeded();
+    await expect.poll(() => imageWidth(page, oldest)).toBe(40);
     await expect(
-      card(page, "discovery-book-card", withoutCover!).getByTestId("book-cover"),
+      cardFor(page, withoutCover!).getByTestId("book-cover"),
     ).toHaveAttribute("data-has-image", "false");
     const firstVisit = (await coverLoads(page)).fromServer;
     expect(firstVisit).not.toContain(withoutCover);
@@ -126,16 +128,15 @@ test.describe("Book covers and Turkish search", () => {
     await putCover(page, newest, 55);
     await api.delete(`/api/v1/inventory/materials/${removed.id}/cover`, { headers });
     await page.reload();
-    await page.getByTestId("nav-browse").click();
-    await searchCatalog(page, "ışığın çocukları");
-    await expect.poll(() => imageWidth(page, "discovery-book-card", newest)).toBe(55);
+    await expect(page.getByTestId("kiosk-page")).toBeVisible();
+    await searchKiosk(page, "ışığın çocukları");
+    await expect.poll(() => imageWidth(page, newest)).toBe(55);
     await expect(
-      card(page, "discovery-book-card", removed).getByTestId("book-cover"),
+      cardFor(page, removed).getByTestId("book-cover"),
     ).toHaveAttribute("data-has-image", "false");
-    const unchanged = withCover.at(-3)!;
-    await card(page, "discovery-book-card", unchanged).scrollIntoViewIfNeeded();
+    await cardFor(page, unchanged).scrollIntoViewIfNeeded();
     await expect
-      .poll(() => imageWidth(page, "discovery-book-card", unchanged))
+      .poll(() => imageWidth(page, unchanged))
       .toBe(40);
     const nextVisit = await coverLoads(page);
     expect(nextVisit.fromServer.filter((t) => firstVisit.includes(t))).toEqual([newest]);
@@ -157,7 +158,15 @@ test.describe("Book covers and Turkish search", () => {
         .fill(title.name.toLocaleLowerCase("tr-TR"));
       await page.getByTestId("kiosk-search-submit").click();
       await expect(page.getByTestId("kiosk-result-card")).toHaveCount(1);
-      await expect.poll(() => imageWidth(page, "kiosk-result-card", title)).toBe(40);
+      await expect
+        .poll(() =>
+          page
+            .getByTestId("kiosk-result-card")
+            .filter({ hasText: title.name })
+            .getByTestId("book-cover-image")
+            .evaluate((img: HTMLImageElement) => img.naturalWidth),
+        )
+        .toBe(40);
     };
     await search();
     expect(await coverLoads(page)).toEqual({ fromServer: [title], fromCache: [] });

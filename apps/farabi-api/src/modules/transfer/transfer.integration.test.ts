@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { PDFDocument } from "pdf-lib";
 import type pg from "pg";
@@ -20,7 +20,9 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 import { sanitizeExcelFormulaCell } from "../meb-transfer/service";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
@@ -113,7 +115,9 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
     // Authenticate School A seeded users
     librarianTokenA = await loginAs("synthetic.librarian");
     assistantTokenA = await loginAs("synthetic.student.assistant");
-    studentTokenA = await loginAs("synthetic.student");
+    studentTokenA = (
+      await loginStudentByCard(app, db, { username: "synthetic.student" })
+    ).accessToken;
 
     const meRes = await app.inject({
       method: "GET",
@@ -229,8 +233,12 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [schoolBId]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("enforces strict RBAC (403) for student, teacher, and student_assistant", async () => {
@@ -306,6 +314,7 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
     const sharedAuthor = "Ömer Çağlar Şimşek";
     const sharedIsbn = "0-306-40615-2"; // ISBN-10 -> normalized 9780306406157
     const formulaTitle = `=CMD('${suffix}')`;
+    const invalidTitle = `Hatalı Kayıt ${suffix}`;
 
     const sheetRows: Row[] = [
       MEB_TRANSFER_HEADERS.map((h) => ({ value: h, type: String })),
@@ -340,7 +349,7 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
       [
         { value: `TRF-${suffix}-BAD`, type: String },
         { value: "9780306406158", type: String },
-        { value: "Hatalı Kayıt", type: String },
+        { value: invalidTitle, type: String },
         { value: "", type: String },
         { value: "Deneme", type: String },
         { value: 2020, type: Number },
@@ -351,10 +360,44 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
       sheet: "MEB Envanter",
     }).toBuffer();
 
-    const copiesBefore = await db
-      .select({ id: copies.id })
-      .from(copies)
-      .where(and(eq(copies.schoolId, schoolAId), eq(copies.unitId, unitAId)));
+    // Only this file's rows: other test files add books to the same school meanwhile.
+    // The row without an asset number is found by its title.
+    const findSheetRows = async () => {
+      const titles = await db
+        .select({ title: catalogRecords.title })
+        .from(schoolMaterials)
+        .innerJoin(
+          catalogRecords,
+          eq(catalogRecords.id, schoolMaterials.catalogRecordId),
+        )
+        .where(
+          and(
+            eq(schoolMaterials.schoolId, schoolAId),
+            inArray(catalogRecords.title, [
+              sharedTitle,
+              formulaTitle,
+              invalidTitle,
+            ]),
+          ),
+        );
+      const assets = await db
+        .select({ assetNumber: copies.assetNumber })
+        .from(copies)
+        .where(
+          and(
+            eq(copies.schoolId, schoolAId),
+            inArray(copies.assetNumber, [
+              `TRF-${suffix}-1`,
+              `TRF-${suffix}-F`,
+              `TRF-${suffix}-BAD`,
+            ]),
+          ),
+        );
+      return {
+        titles: titles.map((row) => row.title).sort(),
+        assetNumbers: assets.map((row) => row.assetNumber).sort(),
+      };
+    };
 
     // 1. Dry-run preview must NOT mutate database
     const mp = buildMultipartPayload("meb-test.xlsx", XLSX_MIME, xlsxBuffer);
@@ -389,11 +432,7 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
     expect(preview.warningRows).toBe(0);
     expect(preview.errorRows).toBe(1);
 
-    const copiesAfterPreview = await db
-      .select({ id: copies.id })
-      .from(copies)
-      .where(and(eq(copies.schoolId, schoolAId), eq(copies.unitId, unitAId)));
-    expect(copiesAfterPreview.length).toBe(copiesBefore.length);
+    expect(await findSheetRows()).toEqual({ titles: [], assetNumbers: [] });
 
     // 2. Commit valid rows
     const validRows = preview.rows
@@ -430,6 +469,10 @@ describe("MEB 6-Column Excel Bridge & Offline Label PDF Integration (PostgreSQL 
       reusedMaterials: 1, // 2nd copy of sharedTitle reused material
       createdCopies: 3,
       skippedRows: 0,
+    });
+    expect(await findSheetRows()).toEqual({
+      titles: [sharedTitle, formulaTitle].sort(),
+      assetNumbers: [`TRF-${suffix}-1`, `TRF-${suffix}-F`],
     });
 
     // Verify Material != Copy & auto-generated asset number in PostgreSQL

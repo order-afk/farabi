@@ -53,7 +53,7 @@ import {
   hashPassword,
   hashStudentCardCode,
 } from "../auth/crypto";
-import { setLoginActiveInTx } from "../auth/login-access";
+import { revokeSessionsInTx, setLoginActiveInTx } from "../auth/login-access";
 import { cancelStudentReservationsInTx } from "../circulation/service";
 import {
   escapeIlikePattern,
@@ -1414,7 +1414,7 @@ function normalizeUsernameSegment(raw: string): string {
   return out;
 }
 
-function buildBaseStudentUsername(
+export function buildBaseStudentUsername(
   schoolCode: string,
   schoolNumber: string,
 ): string {
@@ -1912,12 +1912,14 @@ export async function issueAndGenerateStudentCardsPdf(
     const targetStudents = await tx
       .select({
         id: students.id,
+        userId: students.userId,
         schoolNumber: students.schoolNumber,
         firstName: students.firstName,
         lastName: students.lastName,
         grade: students.grade,
         section: students.section,
         cardCodeHash: students.cardCodeHash,
+        cardCodeIssuedAt: students.cardCodeIssuedAt,
         cardBarcode: students.cardBarcode,
       })
       .from(students)
@@ -1990,6 +1992,9 @@ export async function issueAndGenerateStudentCardsPdf(
     for (const student of targetStudents) {
       const plainCardCode = generateStudentCardCode();
       const cardCodeHash = await hashStudentCardCode(plainCardCode);
+      const cardCodeIssuedAt = new Date(
+        Math.max(now.getTime(), (student.cardCodeIssuedAt?.getTime() ?? 0) + 1),
+      );
       const cardBarcode =
         student.cardBarcode ??
         allocateUniqueStudentBarcode(
@@ -2002,13 +2007,21 @@ export async function issueAndGenerateStudentCardsPdf(
         .update(students)
         .set({
           cardCodeHash,
-          cardCodeIssuedAt: now,
+          cardCodeIssuedAt,
           cardBarcode,
-          updatedAt: now,
+          updatedAt: cardCodeIssuedAt,
         })
         .where(
           and(eq(students.id, student.id), eq(students.schoolId, auth.schoolId)),
         );
+
+      if (student.userId) {
+        await revokeSessionsInTx(tx, {
+          schoolId: auth.schoolId,
+          userId: student.userId,
+          now: cardCodeIssuedAt,
+        });
+      }
 
       printableCards.push({
         fullName: joinFullName(student.firstName, student.lastName),

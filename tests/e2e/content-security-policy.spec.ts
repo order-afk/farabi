@@ -77,11 +77,22 @@ test.describe("Content-Security-Policy", () => {
 
   for (const username of ["synthetic.school.admin", "synthetic.student"]) {
     test(`every page of ${username} loads without a violation`, async ({ page }) => {
-      await login(page, username);
+      if (username === "synthetic.student") {
+        await page.goto("/");
+        await page.getByTestId("login-tab-student").click();
+        await page.getByTestId("login-school-number").fill("SYN-0901");
+        await page.getByTestId("login-card-code").fill(
+          process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+        );
+        await page.getByTestId("login-submit").click();
+        await expect(page.getByTestId("login-submit")).toHaveCount(0);
+      } else {
+        await login(page, username);
+      }
       const items = page.locator('button[data-testid^="nav-"]');
       await expect(items.first()).toBeVisible();
       const count = await items.count();
-      expect(count).toBeGreaterThan(3);
+      expect(count).toBeGreaterThanOrEqual(3);
       for (let i = 0; i < count; i += 1) {
         await items.nth(i).click();
         await page.waitForLoadState("networkidle");

@@ -24,10 +24,11 @@ import {
   schoolMaterials,
   schools,
   shelfLocations,
+  students,
   users,
   type FarabiDatabase,
 } from "../../db/index";
-import { signAccessToken } from "../auth/crypto";
+import { hashStudentCardCode, signAccessToken } from "../auth/crypto";
 
 const ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
@@ -87,8 +88,30 @@ describe("Cover images are served apart from the lists (PostgreSQL 16)", () => {
         .returning({ id: users.id });
       userIds.push(user!.id);
       await db.insert(memberships).values({ schoolId, userId: user!.id, role });
+      let cardCodeIssuedAt: Date | undefined;
+      if (role === "student") {
+        cardCodeIssuedAt = new Date();
+        await db.insert(students).values({
+          schoolId,
+          userId: user!.id,
+          schoolNumber: `KPK-${suffix}`,
+          firstName: "Sentetik",
+          lastName: "Öğrenci",
+          grade: "9",
+          section: "A",
+          cardCodeHash: await hashStudentCardCode("246810"),
+          cardCodeIssuedAt,
+        });
+      }
       const token = await signAccessToken(
-        { userId: user!.id, schoolId, role },
+        {
+          userId: user!.id,
+          schoolId,
+          role,
+          ...(cardCodeIssuedAt
+            ? { cardCodeIssuedAt: cardCodeIssuedAt.toISOString() }
+            : {}),
+        },
         ACCESS_SECRET,
       );
       return { token, userId: user!.id };
@@ -221,6 +244,7 @@ describe("Cover images are served apart from the lists (PostgreSQL 16)", () => {
         schoolMaterials,
         shelfLocations,
         libraryUnits,
+        students,
         memberships,
       ]) {
         await db.delete(table).where(inArray(table.schoolId, ids));

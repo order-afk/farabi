@@ -16,7 +16,7 @@ import {
   users,
   type FarabiDatabase,
 } from "./db/index";
-import { hashPassword } from "./modules/auth/crypto";
+import { hashPassword, hashStudentCardCode } from "./modules/auth/crypto";
 
 const PASSWORD = "FarabiLogTest2026!";
 
@@ -396,5 +396,68 @@ describe("Log privacy (PostgreSQL 16)", () => {
     expect(logText()).toContain("TypeError");
     expect(logText()).toContain("log-privacy.integration.test.ts");
     expectNoPersonalData();
+  });
+
+  it("logs nothing personal and no card code during failed and successful student card login", async () => {
+    const validCardCode = "654321";
+    const wrongCardCode = "112233";
+    const [schoolRow] = await db
+      .select({ code: schools.code })
+      .from(schools)
+      .where(eq(schools.id, schoolId))
+      .limit(1);
+
+    await db
+      .update(students)
+      .set({
+        cardCodeHash: await hashStudentCardCode(validCardCode),
+        cardCodeIssuedAt: new Date(),
+      })
+      .where(eq(students.schoolId, schoolId));
+
+    const failRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/student-card-login",
+      payload: {
+        schoolCode: schoolRow!.code,
+        schoolNumber: student.schoolNumber,
+        cardCode: wrongCardCode,
+      },
+    });
+    expect(failRes.statusCode).toBe(401);
+
+    const okRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/student-card-login",
+      payload: {
+        schoolCode: schoolRow!.code,
+        schoolNumber: student.schoolNumber,
+        cardCode: validCardCode,
+      },
+    });
+    expect(okRes.statusCode).toBe(200);
+
+    expectNoPersonalData();
+    expect(logText()).not.toContain(validCardCode);
+    expect(logText()).not.toContain(wrongCardCode);
+    expect(logText()).toContain('"url":"/api/v1/auth/student-card-login"');
+
+    const audit = await db
+      .select({ action: auditLogs.action, metadataJson: auditLogs.metadataJson })
+      .from(auditLogs)
+      .where(eq(auditLogs.schoolId, schoolId));
+    const cardLoginAudit = audit.filter(
+      (a) => a.action === "AUTH_STUDENT_CARD_LOGIN",
+    );
+    expect(cardLoginAudit.length).toBeGreaterThan(0);
+    for (const secret of [
+      validCardCode,
+      wrongCardCode,
+      student.schoolNumber,
+      student.firstName,
+      student.lastName,
+    ]) {
+      expect(JSON.stringify(cardLoginAudit)).not.toContain(secret);
+    }
   });
 });

@@ -31,6 +31,7 @@ import {
 import { waitForLockQueue } from "../../db/lock-queue.test-util";
 import { hashPassword } from "../auth/crypto";
 import { REFRESH_COOKIE_NAME } from "../auth/routes";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const PASSWORD = "FarabiOgretmen2026!";
 
@@ -115,6 +116,15 @@ describe("Teacher accounts (PostgreSQL 16)", () => {
     options: Parameters<typeof insertAccount>[1] = {},
   ) {
     const account = await insertAccount(role, options);
+    if (role === "student") {
+      const s = await loginStudentByCard(app, db, {
+        schoolId: options.inSchoolId ?? schoolId,
+        userId: account.id,
+        ensureStudentRow: true,
+      });
+      expect(s.res.statusCode).toBe(200);
+      return { ...account, token: s.accessToken, refreshToken: s.refreshCookie };
+    }
     return { ...account, ...(await signIn(account.username)) };
   }
 

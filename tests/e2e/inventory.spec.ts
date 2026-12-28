@@ -1,7 +1,6 @@
 import { expect, test } from "./fixtures";
 
 const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
-const SYNTHETIC_STUDENT_USERNAME = "synthetic.student";
 const SYNTHETIC_DEV_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -64,21 +63,28 @@ test.describe("FARABİ Inventory, Copies & USB HID Barcode Lookup E2E", () => {
     await expect(barcodeResult).toContainText(manualAssetCode);
     await expect(barcodeResult).toContainText(materialTitle);
 
-    // 5. Logout and login as synthetic student
+    // 5. Logout and login as synthetic student (card code) to verify zero librarian controls
     await page.getByTestId("logout-button").click();
-    await expect(page.getByTestId("login-username")).toBeVisible();
+    await expect(page.getByTestId("login-tab-student")).toBeVisible();
 
-    await page.getByTestId("login-username").fill(SYNTHETIC_STUDENT_USERNAME);
-    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
     await page.getByTestId("login-submit").click();
 
     await expect(page.getByTestId("nav-student-mode")).toBeVisible();
-
-    // Student must NOT see librarian mutation buttons or barcode-input in the DOM
     await expect(page.getByTestId("barcode-input")).toHaveCount(0);
     await expect(page.getByTestId("new-material-button")).toHaveCount(0);
 
-    // Search the created material in Katalog and verify availability badge
+    // 6. Logout and login as teacher to search the created material in Katalog and verify availability badge
+    await page.getByTestId("logout-button").click();
+    await page.getByTestId("login-tab-teacher").click();
+    await page.getByTestId("login-username").fill("synthetic.teacher");
+    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+    await page.getByTestId("login-submit").click();
+
     await page.getByTestId("nav-browse").click();
     await page.getByTestId("catalog-search").fill(materialTitle);
     await page.getByTestId("catalog-search-submit").click();

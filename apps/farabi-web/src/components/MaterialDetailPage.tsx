@@ -4,15 +4,11 @@ import {
   COPY_CONDITION_LABELS_TR,
   COPY_LOAN_STATUS_LABELS_TR,
   MATERIAL_TYPE_LABELS_TR,
-  READING_SHELVES,
-  READING_SHELF_ACTION_LABELS_TR,
   type LibraryUnitDto,
   type MaterialDetailDto,
-  type ReadingShelf,
   type ShelfLocationDto,
 } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
-import { createReservation } from "../lib/circulation-client";
 import { compressBookCoverFile } from "../lib/image-compress";
 import {
   createCopy,
@@ -26,10 +22,6 @@ import {
   updateCopy,
   uploadMaterialCover,
 } from "../lib/inventory-client";
-import {
-  createReadingEntry,
-  fetchReadingEntries,
-} from "../lib/reading-api";
 import { BookCover } from "./BookCover";
 import {
   downloadLabelsPdf,
@@ -44,7 +36,6 @@ interface MaterialDetailPageProps {
   schoolMaterialId: string;
   isDeskRole: boolean;
   canMutate: boolean;
-  isStudent?: boolean;
   onBack: () => void;
 }
 
@@ -52,7 +43,6 @@ export default function MaterialDetailPage({
   schoolMaterialId,
   isDeskRole,
   canMutate,
-  isStudent = false,
   onBack,
 }: MaterialDetailPageProps) {
   const [material, setMaterial] = useState<MaterialDetailDto | null>(null);
@@ -62,10 +52,7 @@ export default function MaterialDetailPage({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [reserving, setReserving] = useState(false);
   const [downloadingLabels, setDownloadingLabels] = useState(false);
-  const [currentShelf, setCurrentShelf] = useState<ReadingShelf | "">("");
-  const [savingShelf, setSavingShelf] = useState(false);
 
   // Add Copy form state
   const [selectedUnitId, setSelectedUnitId] = useState("");
@@ -90,18 +77,6 @@ export default function MaterialDetailPage({
       const detail = await getMaterialDetail(schoolMaterialId);
       setMaterial(detail);
 
-      if (isStudent) {
-        try {
-          const entriesResp = await fetchReadingEntries("all");
-          const found = entriesResp.items.find(
-            (e) => e.schoolMaterialId === schoolMaterialId,
-          );
-          setCurrentShelf(found?.shelf ?? "");
-        } catch {
-          // Non-fatal: student can still view material detail
-        }
-      }
-
       if (canMutate) {
         const [unitsResp, shelvesResp] = await Promise.all([
           listUnits(),
@@ -123,7 +98,7 @@ export default function MaterialDetailPage({
     } finally {
       setLoading(false);
     }
-  }, [schoolMaterialId, canMutate, isStudent]);
+  }, [schoolMaterialId, canMutate]);
 
   useEffect(() => {
     void loadData();
@@ -290,42 +265,6 @@ export default function MaterialDetailPage({
       setActionError(
         err instanceof Error ? err.message : "Materyal silinemedi.",
       );
-    }
-  };
-
-  const handleReserve = async () => {
-    setReserving(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      const result = await createReservation({ schoolMaterialId });
-      setActionSuccess(
-        `Rezervasyon sırasına eklendiniz (Sıra: #${result.reservation.queuePosition}). Kitap iade edildiğinde sizin için ayrılacaktır.`,
-      );
-    } catch (err) {
-      setActionError(formatApiError(err, "Rezervasyon oluşturulamadı."));
-    } finally {
-      setReserving(false);
-    }
-  };
-
-  const handleShelfChange = async (nextShelf: ReadingShelf) => {
-    setSavingShelf(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await createReadingEntry({
-        schoolMaterialId,
-        shelf: nextShelf,
-      });
-      setCurrentShelf(nextShelf);
-      setActionSuccess(
-        `Kitap "${READING_SHELF_ACTION_LABELS_TR[nextShelf]}" rafına eklendi.`,
-      );
-    } catch (err) {
-      setActionError(formatApiError(err, "Raf seçimi kaydedilemedi."));
-    } finally {
-      setSavingShelf(false);
     }
   };
 
@@ -549,14 +488,12 @@ export default function MaterialDetailPage({
                   )}
                 </div>
                 <div className="min-w-0">
-                  {!isStudent && (
-                    <p
-                      className="text-[11px] font-bold uppercase tracking-wider mb-1"
-                      style={{ color: "var(--farabi-text-muted)" }}
-                    >
-                      Bibliyografik Kayıt
-                    </p>
-                  )}
+                  <p
+                    className="text-[11px] font-bold uppercase tracking-wider mb-1"
+                    style={{ color: "var(--farabi-text-muted)" }}
+                  >
+                    Bibliyografik Kayıt
+                  </p>
                   <h1
                     className="font-editorial text-xl sm:text-2xl font-bold leading-snug break-words"
                     data-testid="material-detail-title"
@@ -661,63 +598,6 @@ export default function MaterialDetailPage({
                 </div>
               )}
             </dl>
-
-            {isStudent && (
-              <div
-                className="mt-4 pt-3 border-t flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5"
-                style={{ borderColor: "var(--farabi-border)" }}
-              >
-                <label
-                  htmlFor="student-material-shelf"
-                  className="text-xs font-semibold"
-                  style={{ color: "var(--farabi-text-muted)" }}
-                >
-                  Kitaplığıma Ekle / Rafı Değiştir
-                </label>
-                <select
-                  id="student-material-shelf"
-                  data-testid="student-material-shelf-select"
-                  disabled={savingShelf}
-                  value={currentShelf}
-                  onChange={(e) => {
-                    const next = e.target.value as ReadingShelf | "";
-                    if (next) void handleShelfChange(next);
-                  }}
-                  className="farabi-input rounded px-3 py-2 sm:py-1.5 text-sm font-semibold min-h-[44px] sm:min-h-0"
-                >
-                  <option value="">Raf seçin...</option>
-                  {READING_SHELVES.map((shelf) => (
-                    <option key={shelf} value={shelf}>
-                      {READING_SHELF_ACTION_LABELS_TR[shelf]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {isStudent && material.isLoanable && material.availableCopies === 0 && (
-              <div
-                className="mt-4 pt-3 border-t flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3"
-                style={{ borderColor: "var(--farabi-border)" }}
-              >
-                <p
-                  className="text-xs"
-                  style={{ color: "var(--farabi-text-muted)" }}
-                >
-                  Tüm nüshalar ödünçte. Sıraya girerseniz iade edildiğinde
-                  sizin için ayrılır.
-                </p>
-                <button
-                  type="button"
-                  disabled={reserving}
-                  onClick={handleReserve}
-                  data-testid="student-reserve-button"
-                  className="farabi-btn-primary rounded px-4 py-2.5 sm:py-1.5 text-sm font-semibold cursor-pointer min-h-[44px] sm:min-h-0"
-                >
-                  {reserving ? "İşleniyor..." : "Sıraya Gir (Rezerve Et)"}
-                </button>
-              </div>
-            )}
           </div>
         );
       })()}

@@ -30,6 +30,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -183,6 +184,15 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
         role,
         isActive: true,
       });
+      if (role === "student") {
+        return (
+          await loginStudentByCard(app, db, {
+            schoolId,
+            userId: u!.id,
+            ensureStudentRow: true,
+          })
+        ).accessToken;
+      }
       return loginAs(username);
     };
 
@@ -194,7 +204,8 @@ describe("PR 1 Student Library Card Workflow Integration (PostgreSQL 16)", () =>
       "asst",
     );
     teacherTokenA = await makeAccount(schoolAId, "teacher", "tchr");
-    studentTokenA = await makeAccount(schoolAId, "student", "stu");
+    // Place the RBAC-only student in School B so School A contains only the 3 imported rows.
+    studentTokenA = await makeAccount(schoolBId, "student", "stu");
     librarianTokenB = await makeAccount(schoolBId, "librarian", "libb");
 
     // Seed two copies in School A: one normal FRB copy and one legacy STD-prefixed copy

@@ -19,6 +19,7 @@ import {
   students,
   users,
 } from "../../db/index";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -282,7 +283,12 @@ describe("v2.1-b: Tenant-scoped Book Covers, Copy Donor Attribution & Monthly Re
 
     adminAToken = await loginAs(adminAUsername);
     adminBToken = await loginAs(adminBUsername);
-    studentAToken = await loginAs(studentAUsername);
+    studentAToken = (
+      await loginStudentByCard(app, db, {
+        schoolId: schoolAId,
+        userId: studentA1UserId,
+      })
+    ).accessToken;
   });
 
   afterAll(async () => {

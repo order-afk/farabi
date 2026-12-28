@@ -1,13 +1,9 @@
-import { expect, test, type Page } from "./fixtures";
-
-const SYNTHETIC_DEV_PASSWORD =
-  process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
-
-async function login(page: Page, username: string) {
-  await page.getByTestId("login-username").fill(username);
-  await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
-  await page.getByTestId("login-submit").click();
-}
+import { expect, test } from "./fixtures";
+import {
+  DEFAULT_E2E_PASSWORD,
+  loginAsStaff,
+  loginAsTeacher,
+} from "./auth-helpers";
 
 test.describe("FARABİ temporary password lock E2E", () => {
   test("a duty student changes the password first, then gets only the desk", async ({
@@ -35,7 +31,7 @@ test.describe("FARABİ temporary password lock E2E", () => {
     });
 
     await page.goto("/");
-    await login(page, "synthetic.student.assistant");
+    await loginAsStaff(page, "synthetic.student.assistant", DEFAULT_E2E_PASSWORD);
     await expect(page.getByTestId("temporary-password-page")).toBeVisible();
     await expect(page.getByTestId("nav-circulation")).toHaveCount(0);
 
@@ -52,14 +48,14 @@ test.describe("FARABİ temporary password lock E2E", () => {
     expect(refused).toEqual([]);
   });
 
-  test("a reset during an open session locks it at the next request", async ({
+  test("a teacher reset during an open session locks it at the next request", async ({
     page,
   }) => {
     await page.goto("/");
-    await login(page, "synthetic.student");
-    await expect(page.getByTestId("student-reading-home")).toBeVisible();
+    await loginAsTeacher(page, "synthetic.teacher", DEFAULT_E2E_PASSWORD);
+    await expect(page.getByTestId("shell-role-badge")).toHaveText("Öğretmen");
 
-    await page.route("**/api/v1/reading/discover*", (route) =>
+    await page.route("**/api/v1/catalog*", (route) =>
       route.fulfill({
         status: 403,
         json: {
@@ -76,6 +72,6 @@ test.describe("FARABİ temporary password lock E2E", () => {
     await expect(page.getByTestId("nav-browse")).toHaveCount(0);
 
     await page.getByTestId("logout-button").click();
-    await expect(page.getByTestId("login-username")).toBeVisible();
+    await expect(page.getByTestId("login-tab-staff")).toBeVisible();
   });
 });

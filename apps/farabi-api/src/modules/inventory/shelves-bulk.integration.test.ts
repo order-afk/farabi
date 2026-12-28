@@ -19,7 +19,9 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const PASSWORD = "ShelfBulkTestPassword!2026";
 const BULK = "/api/v1/inventory/shelves/bulk";
@@ -78,6 +80,16 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
     await db
       .insert(memberships)
       .values({ schoolId: own.id, userId: user!.id, role });
+    if (role === "student") {
+      return (
+        await loginStudentByCard(app, db, {
+          schoolId: own.id,
+          schoolCode: own.code,
+          userId: user!.id,
+          ensureStudentRow: true,
+        })
+      ).accessToken;
+    }
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
@@ -184,8 +196,12 @@ describe("Shelf status toggle and bulk operations (PostgreSQL 16)", () => {
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [own?.id, other?.id]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("turns one shelf off and on again, with its books still on it", async () => {

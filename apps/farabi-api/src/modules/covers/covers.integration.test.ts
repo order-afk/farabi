@@ -22,10 +22,11 @@ import {
   memberships,
   schoolMaterials,
   schools,
+  students,
   users,
   type FarabiDatabase,
 } from "../../db/index";
-import { signAccessToken } from "../auth/crypto";
+import { hashStudentCardCode, signAccessToken } from "../auth/crypto";
 import { createBookMetadataClient } from "../book-metadata/client";
 import {
   fakeUpstream,
@@ -100,7 +101,32 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
         .returning({ id: users.id });
       userIds.push(user!.id);
       await db.insert(memberships).values({ schoolId, userId: user!.id, role });
-      const token = await signAccessToken({ userId: user!.id, schoolId, role }, ACCESS_SECRET);
+      let cardCodeIssuedAt: Date | undefined;
+      if (role === "student") {
+        cardCodeIssuedAt = new Date();
+        await db.insert(students).values({
+          schoolId,
+          userId: user!.id,
+          schoolNumber: `KPT-${suffix}`,
+          firstName: "Sentetik",
+          lastName: "Öğrenci",
+          grade: "9",
+          section: "A",
+          cardCodeHash: await hashStudentCardCode("246810"),
+          cardCodeIssuedAt,
+        });
+      }
+      const token = await signAccessToken(
+        {
+          userId: user!.id,
+          schoolId,
+          role,
+          ...(cardCodeIssuedAt
+            ? { cardCodeIssuedAt: cardCodeIssuedAt.toISOString() }
+            : {}),
+        },
+        ACCESS_SECRET,
+      );
       as[role] = { authorization: `Bearer ${token}` };
     }
     return { id: schoolId, unitId: unit!.id, as };
@@ -246,7 +272,7 @@ describe("Covers that the server fetches (PostgreSQL 16)", () => {
   afterAll(async () => {
     try {
       const ids = await deleteTitles();
-      for (const table of [libraryUnits, memberships]) {
+      for (const table of [libraryUnits, students, memberships]) {
         await db.delete(table).where(inArray(table.schoolId, ids));
       }
       await db.delete(users).where(inArray(users.id, userIds));

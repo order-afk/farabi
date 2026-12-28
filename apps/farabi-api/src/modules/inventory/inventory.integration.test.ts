@@ -17,7 +17,9 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -82,7 +84,9 @@ describe("Inventory, Copies, Units & Barcode Lookup Integration (PostgreSQL 16)"
     // 1. Authenticate seeded School A users
     librarianTokenA = await loginAs("synthetic.librarian");
     assistantTokenA = await loginAs("synthetic.student.assistant");
-    studentTokenA = await loginAs("synthetic.student");
+    studentTokenA = (
+      await loginStudentByCard(app, db, { username: "synthetic.student" })
+    ).accessToken;
 
     const meRes = await app.inject({
       method: "GET",
@@ -191,8 +195,12 @@ describe("Inventory, Copies, Units & Barcode Lookup Integration (PostgreSQL 16)"
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [schoolBId]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("enforces Material != Copy (2 copies under 1 material) and allows multiple editions with the same ISBN", async () => {

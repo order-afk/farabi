@@ -8,6 +8,13 @@ const OWN_PASSWORD = "SentetikOgretmen2026!";
 
 async function login(page: Page, username: string, password = PASSWORD) {
   await page.goto("/");
+  const isStaff =
+    username === "synthetic.librarian" ||
+    username === "synthetic.school.admin" ||
+    username === "synthetic.student.assistant";
+  await page
+    .getByTestId(isStaff ? "login-tab-staff" : "login-tab-teacher")
+    .click();
   await page.getByTestId("login-username").fill(username);
   await page.getByTestId("login-password").fill(password);
   await page.getByTestId("login-submit").click();

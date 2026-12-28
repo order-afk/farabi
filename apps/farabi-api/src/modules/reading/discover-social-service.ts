@@ -36,7 +36,11 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { AppError } from "../../errors";
-import { coverFields, writeAuditLog } from "../inventory-helpers";
+import {
+  coverFields,
+  getShelfSummariesByMaterialIds,
+  writeAuditLog,
+} from "../inventory-helpers";
 import type { ReadingActor } from "./service";
 
 interface MaterialCatalogSummaryRow {
@@ -320,6 +324,7 @@ function toDiscoverItem(
   row: MaterialCatalogSummaryRow,
   reasonLabel: string,
   activityCount?: number,
+  shelves?: DiscoverBookItemDto["shelves"],
 ): DiscoverBookItemDto {
   return {
     materialId: row.schoolMaterialId,
@@ -333,6 +338,7 @@ function toDiscoverItem(
     totalCopies: row.totalCopies,
     reasonLabel,
     ...(activityCount !== undefined ? { activityCount } : {}),
+    ...(shelves !== undefined ? { shelves } : {}),
   };
 }
 
@@ -456,12 +462,16 @@ export async function getReadingDiscover(
     rankRecentMaterialIds(db, actor.schoolId),
   ]);
 
-  const materialsById = await fetchDiscoverMaterialsByIds(db, actor.schoolId, [
+  const allMaterialIds = [
     ...new Set([
       ...personalizedIds,
       ...popularRows.map((r) => r.schoolMaterialId),
       ...recentIds,
     ]),
+  ];
+  const [materialsById, shelfMap] = await Promise.all([
+    fetchDiscoverMaterialsByIds(db, actor.schoolId, allMaterialIds),
+    getShelfSummariesByMaterialIds(db, actor.schoolId, allMaterialIds),
   ]);
 
   const personalizedReason = (row: MaterialCatalogSummaryRow): string => {
@@ -483,7 +493,16 @@ export async function getReadingDiscover(
   return {
     personalized: personalizedIds.flatMap((id) => {
       const row = materialsById.get(id);
-      return row ? [toDiscoverItem(row, personalizedReason(row))] : [];
+      return row
+        ? [
+            toDiscoverItem(
+              row,
+              personalizedReason(row),
+              undefined,
+              shelfMap.get(id) ?? [],
+            ),
+          ]
+        : [];
     }),
     // Anonymized aggregate loan + reading_entries counts
     popularInSchool: popularRows.flatMap(({ schoolMaterialId, count }) => {
@@ -494,13 +513,23 @@ export async function getReadingDiscover(
               row,
               count >= 2 ? "Okulda çok ilgi görüyor" : "Okulda okunuyor",
               count,
+              shelfMap.get(schoolMaterialId) ?? [],
             ),
           ]
         : [];
     }),
     recentlyAdded: recentIds.flatMap((id) => {
       const row = materialsById.get(id);
-      return row ? [toDiscoverItem(row, "Yeni eklendi")] : [];
+      return row
+        ? [
+            toDiscoverItem(
+              row,
+              "Yeni eklendi",
+              undefined,
+              shelfMap.get(id) ?? [],
+            ),
+          ]
+        : [];
     }),
   };
 }

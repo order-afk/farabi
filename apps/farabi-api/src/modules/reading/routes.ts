@@ -69,6 +69,8 @@ const socialFeedQuerySchema = z.object({
   scope: socialFeedScopeSchema.default("following"),
 });
 
+const NON_STUDENT_ROLES = ["school_admin", "librarian", "teacher"] as const;
+
 export async function registerReadingRoutes(
   app: FastifyInstance,
   deps: RegisterReadingRoutesDeps,
@@ -116,7 +118,10 @@ export async function registerReadingRoutes(
   app.post(
     "/api/v1/reading/entries",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
     },
     async (req, reply) => {
       const body = createReadingEntryInputSchema.parse(req.body);
@@ -132,7 +137,10 @@ export async function registerReadingRoutes(
   app.patch<{ Params: { id: string } }>(
     "/api/v1/reading/entries/:id",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
     },
     async (req, reply) => {
       const entryId = parseUuidParam(req.params.id, "okuma kaydı");
@@ -149,7 +157,10 @@ export async function registerReadingRoutes(
   app.delete<{ Params: { id: string } }>(
     "/api/v1/reading/entries/:id",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
     },
     async (req, reply) => {
       const entryId = parseUuidParam(req.params.id, "okuma kaydı");
@@ -181,7 +192,10 @@ export async function registerReadingRoutes(
   app.post<{ Params: { id: string } }>(
     "/api/v1/reading/entries/:id/journals",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
     },
     async (req, reply) => {
       const entryId = parseUuidParam(req.params.id, "okuma kaydı");
@@ -199,7 +213,10 @@ export async function registerReadingRoutes(
   app.delete<{ Params: { journalId: string } }>(
     "/api/v1/reading/journals/:journalId",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
     },
     async (req, reply) => {
       const journalId = parseUuidParam(req.params.journalId, "günlük notu");
@@ -215,7 +232,10 @@ export async function registerReadingRoutes(
   app.put<{ Params: { year: string } }>(
     "/api/v1/reading/goals/:year",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
     },
     async (req, reply) => {
       const parsedYear = yearSchema.safeParse(req.params.year);
@@ -258,7 +278,10 @@ export async function registerReadingRoutes(
   app.post(
     "/api/v1/reading/isbn-lookup",
     {
-      preHandler: [guards.requireAuth],
+      preHandler: [
+        guards.requireAuth,
+        guards.requireRole([...NON_STUDENT_ROLES]),
+      ],
       config: {
         rateLimit: {
           max: ISBN_LOOKUPS_PER_MINUTE,
@@ -279,7 +302,7 @@ export async function registerReadingRoutes(
     },
   );
 
-  // Opt-in peer reading social endpoints (student role only, school kill-switch enforced)
+  // Opt-in peer reading social endpoints (student portal is strictly read-only; mutations blocked with 403)
   app.get(
     "/api/v1/reading/social/status",
     {
@@ -298,7 +321,7 @@ export async function registerReadingRoutes(
   app.patch(
     "/api/v1/reading/social/opt-in",
     {
-      preHandler: [guards.requireAuth, guards.requireRole(["student"])],
+      preHandler: [guards.requireAuth, guards.requireRole([])],
     },
     async (req, reply) => {
       const body = socialOptInInputSchema.parse(req.body);
@@ -330,7 +353,7 @@ export async function registerReadingRoutes(
   app.post<{ Params: { targetUserId: string } }>(
     "/api/v1/reading/social/follow/:targetUserId",
     {
-      preHandler: [guards.requireAuth, guards.requireRole(["student"])],
+      preHandler: [guards.requireAuth, guards.requireRole([])],
     },
     async (req, reply) => {
       const targetUserId = parseUuidParam(
@@ -349,7 +372,7 @@ export async function registerReadingRoutes(
   app.delete<{ Params: { targetUserId: string } }>(
     "/api/v1/reading/social/follow/:targetUserId",
     {
-      preHandler: [guards.requireAuth, guards.requireRole(["student"])],
+      preHandler: [guards.requireAuth, guards.requireRole([])],
     },
     async (req, reply) => {
       const targetUserId = parseUuidParam(

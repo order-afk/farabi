@@ -2,7 +2,6 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./fixtures";
 
 const SYNTHETIC_LIBRARIAN = "synthetic.librarian";
-const SYNTHETIC_STUDENT = "synthetic.student";
 const PASSWORD = process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
 const SURFACES = ["paper", "night", "amoled"] as const;
@@ -224,32 +223,69 @@ test.describe("PaginationControls E2E & Accessibility", () => {
     await assertNoHorizontalOverflow(page, "staff-catalog-mobile-375");
   });
 
-  test("student discover/catalog grid supports jump-to-page and passes Axe on mobile", async ({
+  test("student Okuduklarım supports jump-to-page and passes Axe on mobile", async ({
     page,
   }) => {
-    await page.route(/\/api\/v1\/catalog(\?.*)?$/, (route) => {
+    await page.route("**/api/v1/circulation/loans?*", async (route) => {
       const url = new URL(route.request().url());
       const reqPage = Number(url.searchParams.get("page") ?? "1");
       const reqLimit = Number(url.searchParams.get("limit") ?? "25");
-      return route.fulfill({
-        json: {
-          items: [makeCatalogMaterial(reqPage, 1)],
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            {
+              id: `00000000-0000-4000-8000-${String(reqPage).padStart(12, "0")}`,
+              copyId: "00000000-0000-4000-8000-000000000003",
+              assetNumber: `SYN-${reqPage}`,
+              schoolMaterialId: "00000000-0000-4000-8000-000000000004",
+              materialTitle: `Sentetik Okunan Kitap S${reqPage}-1`,
+              materialAuthor: "Sentetik Yazar",
+              materialIsbn: null,
+              studentId: "00000000-0000-4000-8000-000000000002",
+              studentFullName: "Sentetik Öğrenci",
+              studentSchoolNumber: "SYN-0901",
+              studentGrade: "9",
+              studentSection: "A",
+              teacherUserId: null,
+              teacherFullName: null,
+              checkedOutBy: "00000000-0000-4000-8000-000000000005",
+              returnedTo: "00000000-0000-4000-8000-000000000005",
+              academicYear: "2026-2027",
+              loanedAt: "2026-01-01T10:00:00.000Z",
+              dueAt: "2026-01-15T10:00:00.000Z",
+              returnedAt: "2026-01-10T10:00:00.000Z",
+              lostAt: null,
+              renewalCount: 0,
+              status: "returned",
+              isOverdue: false,
+              overdueDays: 0,
+              hasCover: false,
+              coverVersion: null,
+            },
+          ],
           meta: {
             page: reqPage,
             limit: reqLimit,
             total: 1250,
             totalPages: 50,
           },
-        },
+        }),
       });
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await loginAs(page, SYNTHETIC_STUDENT);
-    await expect(page.getByTestId("student-reading-home")).toBeVisible();
-    await page.getByTestId("bottom-nav-browse").click();
+    await page.goto("/");
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
+    await page.getByTestId("login-submit").click();
+    await expect(page.getByTestId("student-read-books-page")).toBeVisible();
 
-    const nav = page.getByTestId("pagination-controls");
+    const nav = page.getByTestId("student-read-books-pagination");
     await expect(nav).toBeVisible();
     await expect(nav.getByTestId("pagination-status")).toHaveText(
       "Sayfa 1 / 50",
@@ -259,8 +295,8 @@ test.describe("PaginationControls E2E & Accessibility", () => {
     await expect(nav.getByTestId("pagination-status")).toHaveText(
       "Sayfa 50 / 50",
     );
-    await expect(page.getByTestId("catalog-table")).toContainText(
-      "Sentetik Katalog Eseri S50-1",
+    await expect(page.getByTestId("student-read-books-list")).toContainText(
+      "Sentetik Okunan Kitap S50-1",
     );
 
     await nav.getByTestId("pagination-jump-input").fill("15");
@@ -274,9 +310,9 @@ test.describe("PaginationControls E2E & Accessibility", () => {
       "Sayfa 1 / 50",
     );
 
-    await assertNoHorizontalOverflow(page, "student-discover-mobile-390");
+    await assertNoHorizontalOverflow(page, "student-read-books-mobile-390");
     const axeRes = await new AxeBuilder({ page })
-      .include('[data-testid="pagination-controls"]')
+      .include('[data-testid="student-read-books-pagination"]')
       .analyze();
     expect(axeRes.violations).toEqual([]);
   });

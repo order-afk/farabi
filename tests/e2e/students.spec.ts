@@ -2,7 +2,6 @@ import { expect, test } from "./fixtures";
 
 const SYNTHETIC_LIBRARIAN_USERNAME = "synthetic.librarian";
 const SYNTHETIC_ASSISTANT_USERNAME = "synthetic.student.assistant";
-const SYNTHETIC_STUDENT_USERNAME = "synthetic.student";
 const SYNTHETIC_DEV_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -86,10 +85,13 @@ test.describe("FARABİ Student Registry & Digital Library Card E2E", () => {
 
     // 8. RBAC check: student must NOT see Öğrenciler tab
     await page.getByTestId("logout-button").click();
-    await expect(page.getByTestId("login-username")).toBeVisible();
+    await expect(page.getByTestId("login-tab-student")).toBeVisible();
 
-    await page.getByTestId("login-username").fill(SYNTHETIC_STUDENT_USERNAME);
-    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
     await page.getByTestId("login-submit").click();
     await expect(page.getByTestId("nav-student-mode")).toBeVisible();
     await expect(page.getByTestId("nav-students")).toHaveCount(0);

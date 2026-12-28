@@ -20,6 +20,7 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 
 const SEED_PASSWORD = process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -35,7 +36,9 @@ const ALLOWED_FOR_ASSISTANT = [
 /** Routes that need no login at all, so no role can be refused. */
 const PUBLIC_ROUTES = [
   "GET /health",
+  "GET /api/v1/auth/schools",
   "POST /api/v1/auth/login",
+  "POST /api/v1/auth/student-card-login",
   "POST /api/v1/auth/logout",
   "POST /api/v1/auth/refresh",
   "GET /api/v1/kiosk/:schoolCode/overview",
@@ -203,8 +206,12 @@ describe("student_assistant least privilege (PostgreSQL 16)", () => {
   });
 
   afterAll(async () => {
-    await app.close();
-    await pool.end();
+    try {
+      await app.close();
+      await deleteTestSchools(db, [schoolId, otherSchoolId]);
+    } finally {
+      await pool.end();
+    }
   });
 
   it("returns 403 on every registered route outside checkout, return, scan and own account", async () => {

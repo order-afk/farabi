@@ -25,6 +25,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -166,7 +167,6 @@ describe("End-of-Term Clearance Report Integration (PostgreSQL 16)", () => {
     adminTokenA = await loginAs(adminUserA.username);
     librarianTokenA = await loginAs(libUserA.username);
     assistantTokenA = await loginAs(astUserA.username);
-    studentTokenA = await loginAs(stuUserA.username);
     adminTokenB = await loginAs(adminUserB.username);
 
     // School A students: 1 pending in 9/A (with formula-like name to test escaping), 1 cleared in 9/A, 1 pending in 10/B
@@ -183,6 +183,12 @@ describe("End-of-Term Clearance Report Integration (PostgreSQL 16)", () => {
         isActive: true,
       })
       .returning({ id: students.id });
+    studentTokenA = (
+      await loginStudentByCard(app, db, {
+        schoolId: schoolAId,
+        studentId: stuA1!.id,
+      })
+    ).accessToken;
     studentA1PendingId = stuA1!.id;
 
     const [stuA2] = await db

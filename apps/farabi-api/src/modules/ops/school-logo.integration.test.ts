@@ -10,10 +10,12 @@ import {
   memberships,
   refreshTokens,
   schools,
+  students,
   users,
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 import { validateAndCanonicalizeSchoolLogoDataUrl } from "./service";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
@@ -177,7 +179,13 @@ describe("School Logo API integration against PostgreSQL 16", () => {
 
     adminToken = await login(`logo-admin-a-${suffix}`);
     librarianToken = await login(`logo-lib-a-${suffix}`);
-    studentToken = await login(`logo-stu-a-${suffix}`);
+    studentToken = (
+      await loginStudentByCard(app, db, {
+        schoolId: schoolAId,
+        userId: studentUserId,
+        ensureStudentRow: true,
+      })
+    ).accessToken;
     adminBToken = await login(`logo-admin-b-${suffix}`);
   });
 
@@ -185,6 +193,7 @@ describe("School Logo API integration against PostgreSQL 16", () => {
     if (db) {
       for (const sId of [schoolAId, schoolBId].filter(Boolean)) {
         await db.delete(auditLogs).where(eq(auditLogs.schoolId, sId));
+        await db.delete(students).where(eq(students.schoolId, sId));
         await db.delete(refreshTokens).where(eq(refreshTokens.schoolId, sId));
         await db.delete(memberships).where(eq(memberships.schoolId, sId));
         await db.delete(schools).where(eq(schools.id, sId));

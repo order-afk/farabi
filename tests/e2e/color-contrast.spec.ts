@@ -56,11 +56,26 @@ async function lowContrastText(
 }
 
 test.describe("Text contrast in all themes (WCAG AA)", () => {
-  test("login screen, with the booklet closed and open", async ({ page }) => {
-    test.setTimeout(60_000);
+  test("login screen (all 3 tabs), with the booklet closed and open", async ({ page }) => {
+    test.setTimeout(90_000);
     await page.goto("/");
+    // Görevli tab + error alert
+    await page.getByTestId("login-tab-staff").click();
     await page.getByTestId("login-username").fill("synthetic.librarian");
     await page.getByTestId("login-password").fill("YanlisSifre999!");
+    await page.getByTestId("login-submit").click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    expect(await lowContrastText(page, ACCENTS)).toEqual([]);
+
+    // Öğretmen tab
+    await page.getByTestId("login-tab-teacher").click();
+    await expect(page.getByTestId("login-panel-teacher")).toBeVisible();
+    expect(await lowContrastText(page, ACCENTS)).toEqual([]);
+
+    // Öğrenci tab + error alert
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill("000000");
     await page.getByTestId("login-submit").click();
     await expect(page.getByRole("alert")).toBeVisible();
     expect(await lowContrastText(page, ACCENTS)).toEqual([]);
@@ -205,24 +220,27 @@ test.describe("Text contrast in all themes (WCAG AA)", () => {
     expect(await lowContrastText(page, ACCENTS, panel)).toEqual([]);
   });
 
-  test("adding a book by ISBN: found, not found and refused", async ({ page }) => {
-    test.setTimeout(60_000);
+  test("read-only student portal views (Okuduklarım, Ödünç & Rezervasyonlarım, Okulda Popüler Kitaplar)", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
     await page.goto("/");
-    await page.getByTestId("login-username").fill("synthetic.student");
-    await page.getByTestId("login-password").fill(PASSWORD);
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
     await page.getByTestId("login-submit").click();
-    await page.getByTestId("reading-add-custom-book-btn").click();
-    const isbn = page.getByTestId("custom-book-isbn-input");
-    for (const [value, shown] of [
-      ["9789750800016", "isbn-found-notice"],
-      ["9780804429573", "isbn-miss-notice"],
-      ["9780804429570", "custom-book-isbn-feedback"],
-    ] as const) {
-      await isbn.fill(value);
-      await expect(page.getByTestId(shown)).toBeVisible();
-      expect(
-        await lowContrastText(page, ["terracotta", "graphite"], "[role=dialog]"),
-      ).toEqual([]);
-    }
+
+    await expect(page.getByTestId("student-read-books-page")).toBeVisible();
+    expect(await lowContrastText(page, ACCENTS)).toEqual([]);
+
+    await page.getByTestId("nav-my-loans").click();
+    await expect(page.getByTestId("student-loans-page")).toBeVisible();
+    expect(await lowContrastText(page, ACCENTS)).toEqual([]);
+
+    await page.getByTestId("nav-popular-books").click();
+    await expect(page.getByTestId("student-popular-books-page")).toBeVisible();
+    expect(await lowContrastText(page, ACCENTS)).toEqual([]);
   });
 });

@@ -1,11 +1,14 @@
 import {
   apiErrorEnvelopeSchema,
   authResponseSchema,
+  loginSchoolsResponseSchema,
   PASSWORD_CHANGE_REQUIRED,
   type AuthResponse,
   type AuthUser,
   type ChangePasswordRequest,
   type LoginRequest,
+  type LoginSchoolOption,
+  type StudentCardLoginRequest,
 } from "@farabi/shared";
 
 /**
@@ -169,6 +172,50 @@ export async function loginWithPassword(
     const message = await parseErrorMessage(
       res,
       "Giriş işlemi başarısız oldu. Lütfen bilgilerinizi kontrol edin.",
+    );
+    throw new Error(message);
+  }
+
+  const data: AuthResponse = authResponseSchema.parse(await res.json());
+  setLogoutPending(false);
+  return adoptSession(data);
+}
+
+export async function fetchLoginSchools(): Promise<LoginSchoolOption[]> {
+  try {
+    const res = await fetch("/api/v1/auth/schools", {
+      method: "GET",
+      credentials: "omit",
+    });
+    if (!res.ok) {
+      return [];
+    }
+    const parsed = loginSchoolsResponseSchema.safeParse(await res.json());
+    return parsed.success ? parsed.data.schools : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loginWithStudentCard(
+  credentials: StudentCardLoginRequest,
+): Promise<AuthUser> {
+  // A logout answered after this login would clear the new session's cookie.
+  await inflightLogoutPromise?.catch(() => undefined);
+
+  const res = await fetch("/api/v1/auth/student-card-login", {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(credentials),
+  });
+
+  if (!res.ok) {
+    const message = await parseErrorMessage(
+      res,
+      "Okul numarası veya kart kodu hatalı.",
     );
     throw new Error(message);
   }

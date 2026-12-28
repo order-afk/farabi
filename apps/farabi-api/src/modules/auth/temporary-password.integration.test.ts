@@ -18,6 +18,7 @@ import {
 import { waitForLockQueue } from "../../db/lock-queue.test-util";
 import { hashPassword } from "./crypto";
 import { REFRESH_COOKIE_NAME } from "./routes";
+import { loginStudentByCard } from "./student-login.test-util";
 
 const PASSWORD = "FarabiGecici2026!";
 const CHOSEN_PASSWORD = "SentetikSecilen2026!";
@@ -27,7 +28,9 @@ const OPEN_WITH_TEMPORARY_PASSWORD = [
   "GET /api/v1/auth/me",
   "POST /api/v1/auth/change-password",
   "GET /health",
+  "GET /api/v1/auth/schools",
   "POST /api/v1/auth/login",
+  "POST /api/v1/auth/student-card-login",
   "POST /api/v1/auth/logout",
   "POST /api/v1/auth/refresh",
   "GET /api/v1/kiosk/:schoolCode/overview",
@@ -45,7 +48,7 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
   const suffix = randomUUID().slice(0, 8);
 
   async function createUser(
-    role: "librarian" | "student" | "student_assistant",
+    role: "school_admin" | "librarian" | "teacher" | "student" | "student_assistant",
     mustChangePassword = false,
   ) {
     const username = `gecici.${role}.${randomUUID().slice(0, 8)}`;
@@ -115,16 +118,6 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
     return { status: res.statusCode, code: body.error?.code, body };
   }
 
-  async function resetPassword(studentId: string) {
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/v1/students/${studentId}/reset-password`,
-      headers: { authorization: `Bearer ${librarianToken}` },
-    });
-    expect(res.statusCode).toBe(200);
-    return res.json<{ username: string; temporaryPassword: string }>();
-  }
-
   beforeAll(async () => {
     const databaseUrl = process.env.DATABASE_URL?.trim();
     if (!databaseUrl) {
@@ -188,24 +181,42 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
     await pool.end();
   });
 
-  it("marks a new account and a staff reset, but no other login", async () => {
-    expect((await login((await createUser("student")).username)).mustChange).toBe(
+  it("marks a teacher reset and never locks student card login", async () => {
+    expect((await login((await createUser("teacher")).username)).mustChange).toBe(
       false,
     );
 
-    const created = await resetPassword(await createStudent(null));
-    const firstLogin = await login(created.username, created.temporaryPassword);
-    expect(firstLogin).toMatchObject({ status: 200, mustChange: true });
-
-    const existing = await createUser("student");
-    const reset = await resetPassword(await createStudent(existing.id));
-    expect(await login(reset.username, reset.temporaryPassword)).toMatchObject({
+    const teacherUser = await createUser("teacher");
+    const resetRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/teachers/${teacherUser.id}/reset-password`,
+      headers: { authorization: `Bearer ${librarianToken}` },
+    });
+    expect(resetRes.statusCode).toBe(200);
+    const { temporaryPassword } = resetRes.json<{ temporaryPassword: string }>();
+    expect(await login(teacherUser.username, temporaryPassword)).toMatchObject({
       status: 200,
       mustChange: true,
     });
+
+    // Student with mustChangePassword=true on users row still logs in via card with mustChangePassword=false
+    const stuUser = await createUser("student", true);
+    const studentId = await createStudent(stuUser.id);
+    const cardLogin = await loginStudentByCard(app, db, {
+      schoolId,
+      studentId,
+    });
+    expect(cardLogin.res.statusCode).toBe(200);
+    expect(
+      cardLogin.res.json<{ user: { mustChangePassword: boolean } }>().user
+        .mustChangePassword,
+    ).toBe(false);
+    expect((await call(cardLogin.accessToken, "GET /api/v1/auth/me")).status).toBe(
+      200,
+    );
   });
 
-  it.each(["student", "student_assistant", "librarian"] as const)(
+  it.each(["teacher", "student_assistant", "librarian"] as const)(
     "refuses a %s on every route except the account ones",
     async (role) => {
       const user = await createUser(role, true);
@@ -237,7 +248,7 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
   );
 
   it("keeps the lock through a refresh and still allows logging out", async () => {
-    const user = await createUser("student", true);
+    const user = await createUser("teacher", true);
     const { cookie } = await login(user.username);
     const refreshed = await app.inject({
       method: "POST",
@@ -265,11 +276,18 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
   });
 
   it("opens the account once a different password is chosen", async () => {
-    const { username, temporaryPassword } = await resetPassword(
-      await createStudent(null),
-    );
+    const teacherUser = await createUser("teacher");
+    const resetRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/teachers/${teacherUser.id}/reset-password`,
+      headers: { authorization: `Bearer ${librarianToken}` },
+    });
+    expect(resetRes.statusCode).toBe(200);
+    const { temporaryPassword } = resetRes.json<{ temporaryPassword: string }>();
+    const { username } = teacherUser;
+
     const { token } = await login(username, temporaryPassword);
-    expect((await call(token, "GET /api/v1/reading/social/status")).code).toBe(
+    expect((await call(token, "GET /api/v1/catalog")).code).toBe(
       "PASSWORD_CHANGE_REQUIRED",
     );
 
@@ -286,8 +304,8 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
     });
     expect(changed.status).toBe(200);
     expect(changed.body.user?.mustChangePassword).toBe(false);
-    const status = await call(changed.body.accessToken!, "GET /api/v1/reading/social/status");
-    expect(status.status).toBe(200);
+    const catalog = await call(changed.body.accessToken!, "GET /api/v1/catalog");
+    expect(catalog.status).toBe(200);
 
     expect((await login(username, temporaryPassword)).status).toBe(401);
     expect(await login(username, CHOSEN_PASSWORD)).toMatchObject({
@@ -311,20 +329,22 @@ describe("Temporary passwords must be changed (PostgreSQL 16)", () => {
   });
 
   it("locks a session that was already open when staff reset the password", async () => {
-    const user = await createUser("student");
-    const studentId = await createStudent(user.id);
+    const user = await createUser("teacher");
     const { token } = await login(user.username);
-    expect((await call(token, "GET /api/v1/reading/social/status")).status).toBe(
-      200,
-    );
-    await resetPassword(studentId);
-    expect((await call(token, "GET /api/v1/reading/social/status")).code).toBe(
+    expect((await call(token, "GET /api/v1/catalog")).status).toBe(200);
+    const resetRes = await app.inject({
+      method: "POST",
+      url: `/api/v1/teachers/${user.id}/reset-password`,
+      headers: { authorization: `Bearer ${librarianToken}` },
+    });
+    expect(resetRes.statusCode).toBe(200);
+    expect((await call(token, "GET /api/v1/catalog")).code).toBe(
       "PASSWORD_CHANGE_REQUIRED",
     );
   });
 
   it("does not let a password change overwrite a reset that happened meanwhile", async () => {
-    const user = await createUser("student");
+    const user = await createUser("teacher");
     const { token } = await login(user.username);
     const resetHash = await hashPassword("SentetikSifirlama2026!");
 

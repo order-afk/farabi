@@ -30,6 +30,7 @@ import {
   type FarabiDatabase,
 } from "../../db/index";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -107,7 +108,9 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
     // Authenticate School A seeded accounts
     librarianTokenA = await loginAs("synthetic.librarian");
     assistantTokenA = await loginAs("synthetic.student.assistant");
-    studentTokenA = await loginAs("synthetic.student");
+    studentTokenA = (
+      await loginStudentByCard(app, db, { username: "synthetic.student" })
+    ).accessToken;
 
     const meRes = await app.inject({
       method: "GET",
@@ -669,7 +672,9 @@ describe("Student Registry, Library Card Lifecycle, Self-Card & Card PDF Integra
       const issued = issueRes.json<IssuedCardResponse>();
       issuedRawTokens.push(issued.cardToken);
 
-      const regStudentToken = await loginAs(regUsername);
+      const regStudentToken = (
+        await loginStudentByCard(app, db, { studentId: regStudentId })
+      ).accessToken;
 
       // Deactivate student via PATCH /api/v1/students/:id
       const deactivateRes = await app.inject({

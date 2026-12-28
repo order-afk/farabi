@@ -5,6 +5,8 @@ import {
   changePasswordRequestSchema,
   isStrongPassword,
   loginRequestSchema,
+  loginSchoolsResponseSchema,
+  studentCardLoginRequestSchema,
   studentPasswordResetResponseSchema,
   USER_ROLE_LABELS_TR,
 } from "./index";
@@ -108,5 +110,69 @@ describe("auth-schemas", () => {
       createdAccount: true,
     };
     expect(studentPasswordResetResponseSchema.parse(payload)).toEqual(payload);
+  });
+
+  it("validates loginScope on loginRequestSchema", () => {
+    expect(
+      loginRequestSchema.parse({
+        username: "synthetic.librarian",
+        password: "FarabiDev2026!",
+        loginScope: "staff",
+      }).loginScope,
+    ).toBe("staff");
+    expect(
+      loginRequestSchema.parse({
+        username: "synthetic.teacher",
+        password: "FarabiDev2026!",
+        loginScope: "teacher",
+      }).loginScope,
+    ).toBe("teacher");
+    expect(
+      loginRequestSchema.safeParse({
+        username: "synthetic.student",
+        password: "FarabiDev2026!",
+        loginScope: "student",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates studentCardLoginRequestSchema and loginSchoolsResponseSchema", () => {
+    expect(
+      studentCardLoginRequestSchema.parse({
+        schoolNumber: "  SYN-0901  ",
+        cardCode: " 246810 ",
+        schoolCode: " DZC-FARABI-AL ",
+      }),
+    ).toEqual({
+      schoolNumber: "SYN-0901",
+      cardCode: "246810",
+      schoolCode: "DZC-FARABI-AL",
+    });
+
+    expect(
+      studentCardLoginRequestSchema.safeParse({
+        schoolNumber: "SYN-0901",
+        cardCode: "12345",
+      }).success,
+    ).toBe(false);
+    expect(
+      studentCardLoginRequestSchema.safeParse({
+        schoolNumber: "SYN-0901",
+        cardCode: "12a456",
+      }).success,
+    ).toBe(false);
+    expect(
+      studentCardLoginRequestSchema.safeParse({
+        schoolNumber: "",
+        cardCode: "246810",
+      }).success,
+    ).toBe(false);
+
+    const schoolsPayload = {
+      schools: [{ code: "DZC-FARABI-AL", name: "Farabi Anadolu Lisesi" }],
+    };
+    expect(loginSchoolsResponseSchema.parse(schoolsPayload)).toEqual(
+      schoolsPayload,
+    );
   });
 });

@@ -9,11 +9,15 @@ export const LOGGER_REDACT_PATHS = [
   "accessToken",
   "refreshToken",
   "cardToken",
+  "cardCode",
+  "schoolNumber",
   "*.password",
   "*.passwordHash",
   "*.accessToken",
   "*.refreshToken",
   "*.cardToken",
+  "*.cardCode",
+  "*.schoolNumber",
 ] as const;
 
 const optionalBooleanSchema = z

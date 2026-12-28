@@ -7,7 +7,7 @@ import { loadConfig, type ApiConfig } from "../../config";
 import {
   copies,
   createDbClient,
-  libraryUnits,
+  loans,
   memberships,
   readingEntries,
   readingGoals,
@@ -19,7 +19,9 @@ import {
   users,
   type FarabiDatabase,
 } from "../../db/index";
+import { deleteTestSchools } from "../../db/school-cleanup.test-util";
 import { hashPassword } from "../auth/crypto";
+import { loginStudentByCard } from "../auth/student-login.test-util";
 
 const TEST_ACCESS_SECRET = "test-jwt-access-secret-minimum-32-characters!!";
 const TEST_REFRESH_SECRET = "test-jwt-refresh-secret-minimum-32-characters!!";
@@ -31,6 +33,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
   let pool: pg.Pool;
   let config: ApiConfig;
 
+  let teacherAToken: string;
   let studentAToken: string;
   let studentBToken: string;
   let librarianTokenA: string;
@@ -38,6 +41,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
 
   let schoolAId: string;
   let schoolBId: string;
+  let teacherAUserId: string;
   let studentAUserId: string;
   let studentBUserId: string;
   let otherSchoolUserId: string;
@@ -45,6 +49,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
   let unitAId: string;
   let testMaterialId: string;
   let testCopyAsset: string;
+  let testCopyId: string;
 
   const suffix = String(Date.now()).slice(-6);
 
@@ -88,7 +93,6 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     await app.ready();
 
     librarianTokenA = await loginAs("synthetic.librarian");
-    studentAToken = await loginAs("synthetic.student");
 
     const meLib = await app.inject({
       method: "GET",
@@ -96,6 +100,13 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       headers: { authorization: `Bearer ${librarianTokenA}` },
     });
     schoolAId = meLib.json<{ user: { schoolId: string } }>().user.schoolId;
+
+    const studentACard = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      username: "synthetic.student",
+    });
+    expect(studentACard.res.statusCode).toBe(200);
+    studentAToken = studentACard.accessToken;
 
     const meStuA = await app.inject({
       method: "GET",
@@ -121,8 +132,27 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     });
     unitAId = unitsRes.json<{ items: Array<{ id: string }> }>().items[0]!.id;
 
-    // Create synthetic Student B in same school A
+    // Create synthetic Teacher A in school A (teachers keep personal reading hub writes)
     const passwordHash = await hashPassword(SEED_PASSWORD);
+    const [tchAUser] = await db
+      .insert(users)
+      .values({
+        username: `reading.teacher.a.${suffix}`,
+        passwordHash,
+        fullName: "Sentetik Okuma Öğretmeni A",
+        isActive: true,
+      })
+      .returning({ id: users.id });
+    teacherAUserId = tchAUser!.id;
+    await db.insert(memberships).values({
+      schoolId: schoolAId,
+      userId: teacherAUserId,
+      role: "teacher",
+      isActive: true,
+    });
+    teacherAToken = await loginAs(`reading.teacher.a.${suffix}`);
+
+    // Create synthetic Student B in same school A
     const [stuBUser] = await db
       .insert(users)
       .values({
@@ -140,9 +170,15 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       role: "student",
       isActive: true,
     });
-    studentBToken = await loginAs(`reading.student.b.${suffix}`);
+    const studentBCard = await loginStudentByCard(app, db, {
+      schoolId: schoolAId,
+      userId: studentBUserId,
+      ensureStudentRow: true,
+    });
+    expect(studentBCard.res.statusCode).toBe(200);
+    studentBToken = studentBCard.accessToken;
 
-    // Create synthetic School B + student user for cross-tenant isolation
+    // Create synthetic School B + teacher user for cross-tenant isolation
     const [schoolB] = await db
       .insert(schools)
       .values({
@@ -159,7 +195,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       .values({
         username: `reading.other.school.${suffix}`,
         passwordHash,
-        fullName: "Sentetik Diğer Okul Öğrencisi",
+        fullName: "Sentetik Diğer Okul Öğretmeni",
         isActive: true,
       })
       .returning({ id: users.id });
@@ -168,7 +204,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     await db.insert(memberships).values({
       schoolId: schoolBId,
       userId: otherSchoolUserId,
-      role: "student",
+      role: "teacher",
       isActive: true,
     });
     otherSchoolUserToken = await loginAs(`reading.other.school.${suffix}`);
@@ -202,55 +238,54 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       },
     });
     expect(copyRes.statusCode).toBe(201);
+    testCopyId = copyRes.json<{ id: string }>().id;
   });
 
   afterAll(async () => {
     try {
       await db
         .delete(readingJournals)
-        .where(eq(readingJournals.userId, studentAUserId));
+        .where(eq(readingJournals.userId, teacherAUserId));
       await db
         .delete(readingProgressLogs)
-        .where(eq(readingProgressLogs.userId, studentAUserId));
+        .where(eq(readingProgressLogs.userId, teacherAUserId));
+      await db
+        .delete(readingEntries)
+        .where(eq(readingEntries.userId, teacherAUserId));
+      await db
+        .delete(readingGoals)
+        .where(eq(readingGoals.userId, teacherAUserId));
       await db
         .delete(readingEntries)
         .where(eq(readingEntries.userId, studentAUserId));
       await db
-        .delete(readingGoals)
-        .where(eq(readingGoals.userId, studentAUserId));
+        .delete(students)
+        .where(eq(students.userId, studentBUserId));
+      await db
+        .delete(memberships)
+        .where(eq(memberships.userId, teacherAUserId));
       await db
         .delete(memberships)
         .where(eq(memberships.userId, studentBUserId));
-      await db
-        .delete(memberships)
-        .where(eq(memberships.userId, otherSchoolUserId));
+      await db.delete(users).where(eq(users.id, teacherAUserId));
       await db.delete(users).where(eq(users.id, studentBUserId));
-      await db.delete(users).where(eq(users.id, otherSchoolUserId));
-      await db.delete(libraryUnits).where(eq(libraryUnits.schoolId, schoolBId));
-      await db.delete(schools).where(eq(schools.id, schoolBId));
-      await db
-        .delete(copies)
-        .where(
-          and(
-            eq(copies.schoolId, schoolAId),
-            eq(copies.assetNumber, testCopyAsset),
-          ),
-        );
+      await deleteTestSchools(db, [schoolBId]);
+      await db.delete(loans).where(eq(loans.copyId, testCopyId));
+      await db.delete(copies).where(eq(copies.id, testCopyId));
       await db
         .delete(schoolMaterials)
         .where(eq(schoolMaterials.id, testMaterialId));
-    } catch {
-      // Best-effort cleanup
+    } finally {
+      await app.close();
     }
-    await app.close();
   });
 
-  it("supports personal book entry, progress delta logging, private journal, goal & owner-only privacy", async () => {
+  it("supports personal book entry, progress delta logging, private journal, goal & owner-only privacy for teachers", async () => {
     // 1. Set 2026 annual goal = 25
     const goalRes = await app.inject({
       method: "PUT",
       url: "/api/v1/reading/goals/2026",
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: { targetBooks: 25 },
     });
     expect(goalRes.statusCode).toBe(200);
@@ -260,7 +295,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const createRes = await app.inject({
       method: "POST",
       url: "/api/v1/reading/entries",
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: {
         customTitle: "Muhteşem Gatsby",
         customAuthor: "F. Scott Fitzgerald",
@@ -278,7 +313,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const patchRes = await app.inject({
       method: "PATCH",
       url: `/api/v1/reading/entries/${entry.id}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: { currentPage: 190 },
     });
     expect(patchRes.statusCode).toBe(200);
@@ -290,7 +325,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const badPageRes = await app.inject({
       method: "PATCH",
       url: `/api/v1/reading/entries/${entry.id}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: { currentPage: 250 },
     });
     expect(badPageRes.statusCode).toBe(400);
@@ -299,7 +334,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const journalRes = await app.inject({
       method: "POST",
       url: `/api/v1/reading/entries/${entry.id}/journals`,
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: {
         entryType: "quote",
         pageNumber: 190,
@@ -309,12 +344,8 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     expect(journalRes.statusCode).toBe(201);
     const journalId = journalRes.json<{ id: string }>().id;
 
-    // 6. Verify STRICT OWNER-ONLY PRIVACY (Student B, Librarian, Other School ALL get 404)
-    for (const otherToken of [
-      studentBToken,
-      librarianTokenA,
-      otherSchoolUserToken,
-    ]) {
+    // 6. Verify STRICT OWNER-ONLY PRIVACY (Librarian, Other School teacher get 404; Student gets 404 on read & 403 on write)
+    for (const otherToken of [librarianTokenA, otherSchoolUserToken]) {
       const readJournals = await app.inject({
         method: "GET",
         url: `/api/v1/reading/entries/${entry.id}/journals`,
@@ -338,11 +369,40 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
       expect(delJournal.statusCode).toBe(404);
     }
 
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/v1/reading/entries/${entry.id}/journals`,
+          headers: { authorization: `Bearer ${studentBToken}` },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/v1/reading/entries/${entry.id}`,
+          headers: { authorization: `Bearer ${studentBToken}` },
+          payload: { rating: 1 },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/v1/reading/journals/${journalId}`,
+          headers: { authorization: `Bearer ${studentBToken}` },
+        })
+      ).statusCode,
+    ).toBe(403);
+
     // 7. Verify dashboard stats reflect 190 pages and 1 journal
     const dashRes = await app.inject({
       method: "GET",
       url: "/api/v1/reading/dashboard?year=2026",
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
     });
     expect(dashRes.statusCode).toBe(200);
     const dash = dashRes.json<{
@@ -358,12 +418,36 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const finishRes = await app.inject({
       method: "PATCH",
       url: `/api/v1/reading/entries/${entry.id}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: { shelf: "read", rating: 5 },
     });
     expect(finishRes.statusCode).toBe(200);
     expect(finishRes.json<{ currentPage: number; rating: number }>().currentPage).toBe(232);
     expect(finishRes.json<{ currentPage: number; rating: number }>().rating).toBe(5);
+  });
+
+  it("blocks student role from all reading & social write endpoints with 403", async () => {
+    const blocked: Array<{ method: "POST" | "PATCH" | "PUT" | "DELETE"; url: string; payload?: object }> = [
+      { method: "PUT", url: "/api/v1/reading/goals/2026", payload: { targetBooks: 10 } },
+      { method: "POST", url: "/api/v1/reading/entries", payload: { customTitle: "X", customIsbn: "9780743273565", shelf: "read" } },
+      { method: "PATCH", url: `/api/v1/reading/entries/${studentAUserId}`, payload: { rating: 5 } },
+      { method: "DELETE", url: `/api/v1/reading/entries/${studentAUserId}` },
+      { method: "POST", url: `/api/v1/reading/entries/${studentAUserId}/journals`, payload: { entryType: "note", content: "x" } },
+      { method: "DELETE", url: `/api/v1/reading/journals/${studentAUserId}` },
+      { method: "POST", url: "/api/v1/reading/isbn-lookup", payload: { isbn: "9780743273565" } },
+      { method: "PATCH", url: "/api/v1/reading/social/opt-in", payload: { optedIn: true } },
+      { method: "POST", url: `/api/v1/reading/social/follow/${studentBUserId}` },
+      { method: "DELETE", url: `/api/v1/reading/social/follow/${studentBUserId}` },
+    ];
+    for (const req of blocked) {
+      const res = await app.inject({
+        method: req.method,
+        url: req.url,
+        headers: { authorization: `Bearer ${studentAToken}` },
+        ...(req.payload ? { payload: req.payload } : {}),
+      });
+      expect(res.statusCode, `${req.method} ${req.url}`).toBe(403);
+    }
   });
 
   it("auto-syncs checked out library book to student's currently_reading shelf", async () => {
@@ -406,11 +490,11 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     expect(loanId).toBeTruthy();
   });
 
-  it("validates ISBN checksum and allows owner to edit personal book metadata", async () => {
+  it("validates ISBN checksum and allows teacher owner to edit personal book metadata", async () => {
     const badIsbnRes = await app.inject({
       method: "POST",
       url: "/api/v1/reading/entries",
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: {
         customTitle: "Hatalı ISBN Kitabı",
         customAuthor: "Sentetik Yazar",
@@ -424,7 +508,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const createRes = await app.inject({
       method: "POST",
       url: "/api/v1/reading/entries",
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: {
         customTitle: "İlk Başlık",
         customAuthor: "İlk Yazar",
@@ -439,7 +523,7 @@ describe("Reading Hub, Private Journals & Goals Integration (PostgreSQL 16)", ()
     const editRes = await app.inject({
       method: "PATCH",
       url: `/api/v1/reading/entries/${createdId}`,
-      headers: { authorization: `Bearer ${studentAToken}` },
+      headers: { authorization: `Bearer ${teacherAToken}` },
       payload: {
         customTitle: "Güncellenmiş Başlık",
         customAuthor: "Güncellenmiş Yazar",

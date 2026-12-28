@@ -6,6 +6,7 @@ import {
   RESERVATION_STATUSES,
   type ReservationStatus,
 } from "./constants";
+import { materialCoverResponseSchema } from "./cover-schemas";
 import { paginatedMetaSchema } from "./inventory-schemas";
 import { containsPersonalNumber } from "./personal-number";
 import { paginationQuerySchema } from "./schemas";
@@ -344,6 +345,7 @@ export const loanDetailDtoSchema = z.object({
   status: z.enum(COMPUTED_LOAN_STATUSES),
   isOverdue: z.boolean(),
   overdueDays: z.number().int().min(0),
+  ...materialCoverResponseSchema.partial().shape,
 });
 
 export type LoanDetailDto = z.infer<typeof loanDetailDtoSchema>;

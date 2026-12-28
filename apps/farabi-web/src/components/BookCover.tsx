@@ -180,16 +180,18 @@ function ImageCover({
   ...book
 }: BookProps & { coverUrl: string; publicCover?: boolean }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [src, setSrc] = useState(publicCover ? coverUrl : null);
+  const [src, setSrc] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
-  // An <img> cannot send the access token, so the image is fetched here. The browser's HTTP cache applies.
+  // loading="lazy" alone is not enough: on a connection it takes for slow, Chromium loads images
+  // 2500px or more below the screen, which is a whole page of kiosk results.
   useEffect(() => {
     const box = boxRef.current;
-    if (publicCover || !box) return;
+    if (!box) return;
     const controller = new AbortController();
     let objectUrl: string | null = null;
 
+    // An <img> cannot send the access token, so the image is fetched here. The browser's HTTP cache applies.
     const load = async () => {
       const res = await authorizedFetch(coverUrl, { signal: controller.signal });
       if (!res.ok) return;
@@ -202,6 +204,10 @@ function ImageCover({
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         observer.disconnect();
+        if (publicCover) {
+          setSrc(coverUrl);
+          return;
+        }
         // Without the image the typographic cover simply stays.
         load().catch(() => undefined);
       },

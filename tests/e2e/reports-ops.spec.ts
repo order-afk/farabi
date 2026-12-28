@@ -1,7 +1,6 @@
 import { expect, test } from "./fixtures";
 
 const SYNTHETIC_ADMIN_USERNAME = "synthetic.school.admin";
-const SYNTHETIC_STUDENT_USERNAME = "synthetic.student";
 const SYNTHETIC_DEV_PASSWORD =
   process.env.SEED_DEFAULT_PASSWORD ?? "FarabiDev2026!";
 
@@ -119,8 +118,11 @@ test.describe("FARABİ Reports, Policy Settings & Safe Backup E2E", () => {
     page,
   }) => {
     await page.goto("/");
-    await page.getByTestId("login-username").fill(SYNTHETIC_STUDENT_USERNAME);
-    await page.getByTestId("login-password").fill(SYNTHETIC_DEV_PASSWORD);
+    await page.getByTestId("login-tab-student").click();
+    await page.getByTestId("login-school-number").fill("SYN-0901");
+    await page.getByTestId("login-card-code").fill(
+      process.env.SEED_STUDENT_CARD_CODE ?? "246810",
+    );
     await page.getByTestId("login-submit").click();
 
     await expect(page.getByTestId("nav-student-mode")).toBeVisible();
