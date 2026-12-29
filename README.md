@@ -115,6 +115,7 @@ Harici mikroservis, Redis veya Kafka gerektirmeyen modüler monolit yapı:
 ## Belgeler ve Lisans
 
 - [Sürüm Notları (`v2.4.0`)](CHANGELOG.md)
+- [Okul Devir ve İşletim Kılavuzu (Kütüphaneci ve BTR)](docs/devir-kilavuzu.md)
 - [Okul Yerel Ağı Kurulum ve Yedekleme Kılavuzu (Pardus 23 / Debian 12)](docs/lan-deployment.md)
 - [Mühendislik ve Ajan Anayasası](AGENTS.md)
 - [Lisans — GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)

@@ -78,6 +78,7 @@ pnpm run screenshots:readme
 ## Documentation & License
 
 - [Release Notes (`v2.4.0`)](CHANGELOG.md)
+- [School Handover & Operations Guide (Turkish)](docs/devir-kilavuzu.md)
 - [School LAN Deployment Guide (Pardus 23 / Debian 12)](docs/lan-deployment.md)
 - [Engineering & Agent Constitution](AGENTS.md)
 - [License — GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
