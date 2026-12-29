@@ -151,6 +151,22 @@ function formatScanFeedbackMessage(params: {
   }
 }
 
+/**
+ * True for a copy without a scan in the session. The list of missing books and its counter share it.
+ *
+ * Keep it a fragment of its own: in a select from a single table, Drizzle writes the columns of a
+ * field without their table. Inlined there, `copies.id` becomes "id", which the subquery takes for
+ * the id of the scan. Nested fragments are left alone.
+ */
+function copyNotScanned(schoolId: string, sessionId: string): SQL {
+  return sql`not exists (
+    select 1 from ${inventoryScans} s
+    where s.school_id = ${schoolId}
+      and s.session_id = ${sessionId}
+      and s.copy_id = ${copies.id}
+  )`;
+}
+
 export async function computeSessionSummaryInTx(
   db: DbOrTx,
   schoolId: string,
@@ -167,13 +183,7 @@ export async function computeSessionSummaryInTx(
       expectedCount: sql<number>`count(*) filter (where ${copies.loanStatus} = 'available')::int`,
       onLoanCount: sql<number>`count(*) filter (where ${copies.loanStatus} = 'loaned')::int`,
       missingCount: sql<number>`count(*) filter (
-        where ${copies.loanStatus} = 'available'
-          and not exists (
-            select 1 from ${inventoryScans} s
-            where s.school_id = ${schoolId}
-              and s.session_id = ${session.id}
-              and s.copy_id = ${copies.id}
-          )
+        where ${copies.loanStatus} = 'available' and ${copyNotScanned(schoolId, session.id)}
       )::int`,
     })
     .from(copies)
@@ -1061,12 +1071,7 @@ export async function listInventoryMissingCopies(
   const conditions: SQL[] = [
     buildScopeCopyCondition(schoolId, session),
     eq(copies.loanStatus, "available"),
-    sql`not exists (
-      select 1 from ${inventoryScans} s
-      where s.school_id = ${schoolId}
-        and s.session_id = ${sessionId}
-        and s.copy_id = ${copies.id}
-    )`,
+    copyNotScanned(schoolId, sessionId),
   ];
 
   if (query.q && query.q.length > 0) {
