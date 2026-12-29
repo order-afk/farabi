@@ -497,6 +497,11 @@ button:disabled {
   letter-spacing: -0.01em;
 }
 
+/* The welcome book's cover has the accent colour on every surface; the usual gold is too dark on it. */
+.farabi-mark-on-cover {
+  --farabi-gold: #f4c46a;
+}
+
 .farabi-book-viewport {
   perspective: 1400px;
   width: 100%;

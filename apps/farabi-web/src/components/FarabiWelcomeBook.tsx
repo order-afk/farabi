@@ -453,7 +453,7 @@ export function FarabiWelcomeBook() {
                     color: "#ffffff",
                   }}
                 >
-                  <FarabiMarkIcon width={30} height={30} />
+                  <FarabiMarkIcon width={30} height={30} className="farabi-mark-on-cover" />
                 </span>
               </div>
 

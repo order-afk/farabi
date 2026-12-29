@@ -18,8 +18,10 @@ function baseProps(props: IconProps) {
 }
 
 /**
- * Minimal architectural book / arch emblem representing FARABİ.
- * Uses currentColor for Academic Navy / primary ink and --farabi-gold accent.
+ * The FARABİ mark: books on two shelves that read as an F, and as the bars of a barcode. The one
+ * that leans is the book somebody is looking for.
+ * Uses currentColor for the books and --farabi-gold for the leaning one. public/favicon.svg and
+ * scripts/readme-artwork.ts draw the same shapes; change them together.
  */
 export function FarabiMarkIcon(props: IconProps) {
   return (
@@ -27,29 +29,24 @@ export function FarabiMarkIcon(props: IconProps) {
       width={24}
       height={24}
       viewBox="0 0 24 24"
-      fill="none"
+      fill="currentColor"
       aria-hidden="true"
       {...props}
     >
-      <path
-        d="M5 19V9a7 7 0 0 1 14 0v10"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
+      <rect x="2.5" y="2" width="5.5" height="20" rx="0.6" />
+      <rect x="9.2" y="2" width="3.2" height="8" rx="0.6" />
+      <rect x="13.6" y="2" width="1.6" height="8" rx="0.6" />
+      <rect x="16.4" y="2" width="5.1" height="8" rx="0.6" />
+      <rect x="9.2" y="11.4" width="3.2" height="7.4" rx="0.6" />
+      <rect
+        x="15.5"
+        y="11.4"
+        width="3.4"
+        height="7.4"
+        rx="0.6"
+        transform="rotate(-20 15.5 18.8)"
+        fill="var(--farabi-gold)"
       />
-      <path
-        d="M8.5 19v-7.5A3.5 3.5 0 0 1 12 8a3.5 3.5 0 0 1 3.5 3.5V19"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <path
-        d="M3.5 19h17"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-      <circle cx="12" cy="12" r="1.5" fill="var(--farabi-gold)" />
     </svg>
   );
 }
