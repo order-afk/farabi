@@ -1,6 +1,6 @@
 <p align="right">Türkçe | <a href="README.en.md">English</a></p>
 
-<p align="center"><img src="docs/assets/readme/logo.svg" width="104" height="104" alt="FARABİ logosu: iki rafa dizilmiş kitaplar F harfini ve bir barkodu oluşturuyor, bir kitap yana yatmış"></p>
+<p align="center"><img src="docs/assets/readme/logo.svg" width="88" height="88" alt="FARABİ logosu: iki rafa dizilmiş kitaplar F harfini ve bir barkodu oluşturuyor, bir kitap yana yatmış"></p>
 
 <h1 align="center">FARABİ</h1>
 
@@ -8,6 +8,12 @@
 
 <p align="center">
   <a href="#kurulum"><img src="docs/assets/readme/install-tr.svg" height="64" alt="Okulunuza kurun: Pardus ve Windows için ücretsiz"></a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/hero.png" width="840" alt="Kitap dolu bir rafta tek bir boşluk var. Boşluktan çıkan ok FARABİ'nin kartını gösteriyor: kitabın adı, rafı ve tahmini dönüş günü">
+  <br>
+  <sub>Raftaki boşluğun cevabı: kitap ödünçte, dönüş günü belli. Kart FARABİ'nin kendi ekranından; raf çizim, kitaplar ve tarihler örnektir.</sub>
 </p>
 
 <p align="center">
@@ -19,9 +25,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/readme/hero.png" width="840" alt="Kitap dolu bir rafta tek bir boşluk var. Boşluktan çıkan ok FARABİ'nin kartını gösteriyor: Araba Sevdası, raf A1, tahmini dönüş 13.01.2027">
-  <br>
-  <sub>Raftaki boşluğun cevabı: kitap ödünçte, dönüş günü belli. Kart FARABİ'nin kendi ekranından; raf çizim, kitaplar ve tarihler örnektir.</sub>
+  <a href="#nasıl-çalışır">Nasıl çalışır</a> |
+  <a href="#kim-ne-görür">Kim ne görür</a> |
+  <a href="#özellikler">Özellikler</a> |
+  <a href="#kurulum">Kurulum</a> |
+  <a href="#sık-sorulanlar">Sık sorulanlar</a> |
+  <a href="#yardım-ve-katkı">Yardım</a> |
+  <a href="#geliştirme">Geliştirme</a>
 </p>
 
 ## Neden FARABİ?
@@ -149,6 +159,7 @@ kurulum sırasında internet, bir yazıcı ve USB barkod okuyucu.
 2. FARABİ'yi indirip kurun:
 
    ```bash
+   sudo apt-get install -y git
    git clone https://github.com/order-afk/farabi.git
    cd farabi
    bash scripts/ops/setup-pardus.sh
@@ -218,6 +229,14 @@ Evet, kurulum komutunun sonuna `--with-demo-seed` ekleyin. Gerçek okul verisini
 - Okul ağına yalnızca `8080` (HTTPS açıksa `8443`) açılır; veritabanı ve API dışarıdan erişilemez.
 
 </details>
+
+## Yardım ve katkı
+
+- **Günlük kullanımda takılırsanız** önce [kılavuza](docs/devir-kilavuzu.md) bakın. Kütüphane işleri adım adım,
+  [sık yaşanan sorunlar](docs/devir-kilavuzu.md#26-sık-yaşanan-sorunlar-belirti--çözüm) çözümleriyle orada.
+- **Hata ya da öneri için** [GitHub'da kayıt açın](https://github.com/order-afk/farabi/issues/new) (ücretsiz hesap gerekir).
+  Kayıtları herkes görür: öğrenci adı, okul numarası ya da bunların göründüğü bir ekran görüntüsü eklemeyin.
+- **Kod katkısı için** önce [AGENTS.md](AGENTS.md) dosyasındaki kuralları okuyun.
 
 ## Geliştirme
 

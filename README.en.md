@@ -1,6 +1,6 @@
 <p align="right"><a href="README.md">Türkçe</a> | English</p>
 
-<p align="center"><img src="docs/assets/readme/logo.svg" width="104" height="104" alt="FARABİ logo: books on two shelves that form the letter F and a barcode, with one book leaning over"></p>
+<p align="center"><img src="docs/assets/readme/logo.svg" width="88" height="88" alt="FARABİ logo: books on two shelves that form the letter F and a barcode, with one book leaning over"></p>
 
 <h1 align="center">FARABİ</h1>
 
@@ -8,6 +8,12 @@
 
 <p align="center">
   <a href="#installation"><img src="docs/assets/readme/install-en.svg" height="64" alt="Set it up at your school: free for Pardus and Windows"></a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/hero.png" width="840" alt="A shelf full of books with a single gap. An arrow leads from the gap to a FARABİ card with the title, the shelf and the day the book is expected back">
+  <br>
+  <sub>The answer to the gap on the shelf: the book is on loan, and <i>Tahmini dönüş</i> is the day it is expected back. The card is from FARABİ's own screen; the shelf is a drawing, the books and dates are examples.</sub>
 </p>
 
 <p align="center">
@@ -19,9 +25,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/readme/hero.png" width="840" alt="A shelf full of books with a single gap. An arrow leads from the gap to a FARABİ card that says: Araba Sevdası, shelf A1, expected back on 13.01.2027">
-  <br>
-  <sub>The answer to the gap on the shelf: the book is on loan, and <i>Tahmini dönüş</i> is the day it is expected back. The card is from FARABİ's own screen; the shelf is a drawing, the books and dates are examples.</sub>
+  <a href="#how-it-works">How it works</a> |
+  <a href="#who-sees-what">Who sees what</a> |
+  <a href="#features">Features</a> |
+  <a href="#installation">Installation</a> |
+  <a href="#questions">Questions</a> |
+  <a href="#help-and-contributing">Help</a> |
+  <a href="#development">Development</a>
 </p>
 
 ## Why FARABİ?
@@ -64,6 +74,8 @@ No sign-in is needed. It shows which shelf a book is on and whether it is availa
   </picture>
 </p>
 
+<sub>On the screen: <i>Rafta</i> is on the shelf, <i>Ödünçte</i> is on loan, and the red square is the shelf code.</sub>
+
 ### Library staff: the circulation desk
 
 Lending and returning happen on one screen. Without a barcode reader, the school number and the book number can be typed.
@@ -74,6 +86,8 @@ Lending and returning happen on one screen. Without a barcode reader, the school
     <img src="docs/assets/readme/desk-light.png" width="840" alt="The circulation desk: the selected student, the field for scanning a book, and the loan and the return made a moment ago">
   </picture>
 </p>
+
+<sub>On the screen: <i>Ödünç Ver</i> is lend, <i>İade Al</i> is return, and <i>Son Teslim Tarihi</i> is the due date.</sub>
 
 <table>
   <tr>
@@ -150,6 +164,7 @@ internet during installation, a printer and a USB barcode reader.
 2. Download and install FARABİ:
 
    ```bash
+   sudo apt-get install -y git
    git clone https://github.com/order-afk/farabi.git
    cd farabi
    bash scripts/ops/setup-pardus.sh
@@ -220,6 +235,14 @@ Yes, add `--with-demo-seed` to the installation command. Do not use it on a serv
 - Only port `8080` (and `8443` with HTTPS) is open to the school network; the database and the API cannot be reached.
 
 </details>
+
+## Help and contributing
+
+- **For daily use,** look in the [guide](docs/devir-kilavuzu.md) first (in Turkish). It has the work of the library step by step and
+  [common problems](docs/devir-kilavuzu.md#26-sık-yaşanan-sorunlar-belirti--çözüm) with their solutions.
+- **For a bug or an idea,** [open an issue on GitHub](https://github.com/order-afk/farabi/issues/new) (needs a free account).
+  Everybody can read issues: do not add a student's name, a school number, or a screenshot that shows them.
+- **Before contributing code,** read the rules in [AGENTS.md](AGENTS.md).
 
 ## Development
 
