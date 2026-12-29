@@ -287,6 +287,63 @@ describe("inventory_sessions end-to-end workflow (PostgreSQL 16)", () => {
     }
   });
 
+  it("counts as missing only the books that were not scanned, also once the session is closed", async () => {
+    const [shelf] = await db
+      .insert(shelfLocations)
+      .values({ schoolId: schoolAId, libraryUnitId: unitAId, code: "C1", label: "Eksik Sayacı" })
+      .returning({ id: shelfLocations.id });
+    const onShelf = { schoolId: schoolAId, unitId: unitAId, shelfLocationId: shelf!.id };
+    const scanned = [await createCopy(onShelf), await createCopy(onShelf)];
+    const notScanned = await createCopy(onShelf);
+    await createCopy({ ...onShelf, loanStatus: "loaned" });
+
+    const createRes = await app.inject({
+      method: "POST",
+      url: "/api/v1/inventory/sessions",
+      headers: authHeaders(librarianTokenA),
+      payload: { shelfLocationId: shelf!.id },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const sessionUrl = `/api/v1/inventory/sessions/${createRes.json<{ id: string }>().id}`;
+
+    for (const copy of scanned) {
+      const scanRes = await app.inject({
+        method: "POST",
+        url: `${sessionUrl}/scans`,
+        headers: authHeaders(librarianTokenA),
+        payload: { code: copy.assetNumber },
+      });
+      expect(scanRes.json().scan.result).toBe("found");
+    }
+
+    const counts = { expectedCount: 3, foundCount: 2, missingCount: 1, onLoanCount: 1 };
+    const openRes = await app.inject({
+      method: "GET",
+      url: sessionUrl,
+      headers: authHeaders(librarianTokenA),
+    });
+    expect(openRes.json().summary).toMatchObject(counts);
+
+    const missingRes = await app.inject({
+      method: "GET",
+      url: `${sessionUrl}/missing`,
+      headers: authHeaders(librarianTokenA),
+    });
+    expect(
+      missingRes.json<{ items: Array<{ copyId: string }> }>().items.map((item) => item.copyId),
+    ).toEqual([notScanned.id]);
+
+    // Closing the session stores the summary; the PDF report prints the stored one.
+    const closeRes = await app.inject({
+      method: "PATCH",
+      url: sessionUrl,
+      headers: authHeaders(librarianTokenA),
+      payload: { action: "complete" },
+    });
+    expect(closeRes.statusCode).toBe(200);
+    expect(closeRes.json().summary).toMatchObject(counts);
+  });
+
   it("handles full shelf-scoped lifecycle, Turkish-Q scanning, discrepancy detection, explicit reconciliation, kiosk visibility, cross-school isolation, and PDF report", async () => {
     const expectedFound = await createCopy({
       schoolId: schoolAId,
