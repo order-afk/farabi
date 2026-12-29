@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- FARABİ has a logo of its own: books on two shelves that read as an F and as a barcode. It replaces the door in the web app, on the social preview and in the READMEs, and browser tabs show it as an icon.
 - A barcode that is scanned while a dialog is open no longer starts a lookup behind it, and the Enter at the end of a scanned ISBN no longer saves the form for a new title.
 - A book without an author, or with a year that makes no sense such as `201`, is imported without that detail instead of being left out. The preview marks these rows as "Eksik bilgili" and shows them first, together with the faulty ones. Uploading the corrected list with "Yalnızca mevcut eserleri güncelle" fills in the missing authors, too. Years are also read from dates such as `15.03.2005`.
 - When the backup is late, "Ayarlar & Yedek" says which command to run on the server. The file `backups/farabi-backup.log` is no longer written; use `docker compose logs farabi-backup`.
