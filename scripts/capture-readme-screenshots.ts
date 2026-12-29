@@ -20,7 +20,7 @@ import {
  * - Runs exclusively against synthetic demo data (`database/seeds/seed.ts` +
  *   idempotent API enrichment with public-domain books and `SYN-*` students).
  * - Never touches production data or modifies application source files.
- * - Produces 6 UI screenshots + 1280x640 offline GitHub Social Preview in `docs/assets/`, and the
+ * - Produces 4 UI screenshots + 1280x640 offline GitHub Social Preview in `docs/assets/`, and the
  *   drawings and light/dark screens at the top of both READMEs in `docs/assets/readme/`.
  *
  * Usage:
@@ -1433,42 +1433,7 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   generated.push(themePath);
 
   // -------------------------------------------------------------------------
-  // 2. Break-Time Shelf Locator / Kiosk (1366x768, Paper + Tile)
-  // -------------------------------------------------------------------------
-  const kioskContext = await browser.newContext({
-    viewport: DESKTOP_VIEWPORT,
-    deviceScaleFactor: 1,
-    locale: "tr-TR",
-  });
-  const kioskPage = await kioskContext.newPage();
-
-  await kioskPage.goto(`${WEB_BASE_URL}/?kiosk=${SCHOOL_CODE}&shelf=A1`, {
-    waitUntil: "networkidle",
-  });
-  await setAppearance(kioskPage, "paper", "terracotta");
-
-  // Wait for both KioskShelfView headings to render with items
-  await kioskPage
-    .getByTestId("kiosk-shelf-available")
-    .getByRole("heading", { name: "Bu Rafta Mevcut" })
-    .waitFor({ state: "visible" });
-  await kioskPage
-    .getByTestId("kiosk-shelf-on-loan")
-    .getByRole("heading", { name: "Ödünçte" })
-    .waitFor({ state: "visible" });
-  await waitForPageSettled(kioskPage);
-
-  const kioskPath = path.join(ASSETS_DIR, "kiosk-shelf-locator.png");
-  await kioskPage.screenshot({
-    path: kioskPath,
-    type: "png",
-    animations: "disabled",
-  });
-  generated.push(kioskPath);
-  await kioskContext.close();
-
-  // -------------------------------------------------------------------------
-  // 3a. Student portal, "Okuduklarım" (1366x768, Paper + Tile)
+  // Student portal, "Okuduklarım" (1366x768, Paper + Tile)
   // -------------------------------------------------------------------------
   const studentDesktopContext = await browser.newContext({
     viewport: DESKTOP_VIEWPORT,
@@ -1492,37 +1457,6 @@ async function captureAllAssets(browser: Browser): Promise<string[]> {
   });
   generated.push(readBooksPath);
   await studentDesktopContext.close();
-
-  // -------------------------------------------------------------------------
-  // 3b. Student portal, "Ödünç & Rezervasyonlarım" (Mobile 390x844, Paper + Tile)
-  // -------------------------------------------------------------------------
-  const studentMobileContext = await browser.newContext({
-    viewport: MOBILE_VIEWPORT,
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    locale: "tr-TR",
-  });
-  const studentMobilePage = await studentMobileContext.newPage();
-
-  await uiLoginAsStudent(studentMobilePage);
-  await studentMobilePage.getByTestId("bottom-nav-my-loans").click();
-  await studentMobilePage
-    .getByTestId("student-loans-list")
-    .waitFor({ state: "visible" });
-  await studentMobilePage
-    .getByTestId("student-reservations-list")
-    .waitFor({ state: "visible" });
-  await waitForPageSettled(studentMobilePage);
-
-  const studentLoansPath = path.join(ASSETS_DIR, "student-loans-mobile.png");
-  await studentMobilePage.screenshot({
-    path: studentLoansPath,
-    type: "png",
-    animations: "disabled",
-  });
-  generated.push(studentLoansPath);
-  await studentMobileContext.close();
 
   // -------------------------------------------------------------------------
   // 6. Offline 1280x640 GitHub Social Preview
