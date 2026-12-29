@@ -1,84 +1,268 @@
-[Türkçe](README.md) | English
+<p align="right"><a href="README.md">Türkçe</a> | English</p>
 
-# FARABİ — Bilgiyle Geleceğe
+<p align="center"><img src="docs/assets/readme/logo.svg" width="104" height="104" alt="FARABİ logo: books on two shelves that form the letter F and a barcode, with one book leaning over"></p>
 
-**Version:** `v2.4.0` · **License:** [GNU AGPL v3](LICENSE)
+<h1 align="center">FARABİ</h1>
 
-**FARABİ** is an offline-first, multi-tenant **School Library Management System & Student Portal** built for on-premise school LANs (**Pardus 23 / Debian 12**, including legacy 3–4 GB RAM PCs with HDD storage and 64 MB VRAM). Piloted for **Farabi Anadolu Lisesi (Düzce, Türkiye)**, it runs as a modular monolith backed by PostgreSQL 16 with no mandatory cloud services, microservices, Redis, or Kafka.
+<p align="center"><b>Which book is where, who has it, and when is it due back?</b><br>Free, open-source software for school libraries in Türkiye.</p>
 
-> End-user UI is in Turkish (`tr-TR`, `DD.MM.YYYY`). Technical release notes and deployment documentation remain in English (`CHANGELOG.md`, `docs/lan-deployment.md`, `AGENTS.md`).
+<p align="center">
+  <a href="#installation"><img src="docs/assets/readme/install-en.svg" height="64" alt="Set it up at your school: free for Pardus and Windows"></a>
+</p>
 
-![FARABİ Circulation Desk — Paper + Tile default interface](docs/assets/circulation-desk.png)
+<p align="center">
+  <a href="CHANGELOG.md"><img alt="Latest version" src="https://img.shields.io/github/v/tag/order-afk/farabi?sort=semver&style=flat&label=version&labelColor=1F1C18&color=A34323"></a>
+  <img alt="No internet needed for daily use" src="https://img.shields.io/badge/internet-not%20needed%20day%20to%20day-0B525B?style=flat&labelColor=1F1C18">
+  <img alt="Never asks for a national ID number" src="https://img.shields.io/badge/national%20ID-never%20asked-0B525B?style=flat&labelColor=1F1C18">
+  <img alt="Interface language: Turkish" src="https://img.shields.io/badge/interface-Turkish-0B525B?style=flat&labelColor=1F1C18">
+  <a href="LICENSE"><img alt="License: GNU AGPL v3" src="https://img.shields.io/badge/license-AGPL--3.0-0B525B?style=flat&labelColor=1F1C18"></a>
+</p>
 
-> All screenshots contain synthetic demo data only (`SYN-*` students, public-domain titles) and are reproduced deterministically via [`pnpm run screenshots:readme`](scripts/capture-readme-screenshots.ts).
+<p align="center">
+  <img src="docs/assets/readme/hero.png" width="840" alt="A shelf full of books with a single gap. An arrow leads from the gap to a FARABİ card that says: Araba Sevdası, shelf A1, expected back on 13.01.2027">
+  <br>
+  <sub>The answer to the gap on the shelf: the book is on loan, and <i>Tahmini dönüş</i> is the day it is expected back. The card is from FARABİ's own screen; the shelf is a drawing, the books and dates are examples.</sub>
+</p>
 
-## Core Architecture & Design Principles
+## Why FARABİ?
 
-- **64 MB VRAM / Offline-First UI:** Zero external CDNs, zero external fonts, zero `backdrop-filter`, and zero continuous `@keyframes` animations. Ships a 3-surface (`Kağıt`, `Gece`, `AMOLED`) × 8-accent theme engine with 24/24 WCAG AA (≥ 4.5:1) contrast (default `Kağıt + Kiremit`) and white quiet-zone protection for barcodes.
-- **Zero-PII Break-Time Shelf Locator (Kiosk):** Login-free lookup (`/?kiosk=<SCHOOL_CODE>&shelf=<SHELF>`) with a school-admin kill-switch. Excludes lost, damaged, under-repair, withdrawn, reserved, and non-loanable copies; splits a shelf into **“Bu Rafta Mevcut”** (available on shelf) and **“Ödünçte”** (on loan with estimated return date only). Never exposes borrower identity or donor notes, and signs out any existing browser session on entry.
-- **School Library Operations:** Strict `Material != Copy` data model; titles can be corrected later, and a missing ISBN scanned in; USB HID and optional LAN HTTPS (`--with-tls`) offline camera scanning (Code 128, EAN-13/EAN-8); 2-scan checkout, 1-scan return, FIFO reservation queues, lost-loan lifecycle, teacher accounts & separate teacher loan limits (`maxTeacherLoans`); accounts for librarians, duty students and further administrators, managed by the school administrator in `Görevliler`, with a server command (`reset-admin-password`) for when no administrator can sign in; `A1`–`D4` batch shelf grid with bulk operations, moving all books of a shelf to another one, putting books on a shelf by scanning their labels, and pure TypeScript ISO/IEC 18004 vector QR shelf sticker A4 PDFs; offline A4 Code 128 book label PDFs; MEB 6-column `.xlsx` import/export that also reads the lists schools keep themselves (`Kitabın Adı`, `Yazarı`, `Kitabın Sayısı`) and does not duplicate titles when a list is imported again, and KVKK-allowlisted student import that understands e-Okul column names; bulk deactivation by class; end-of-term clearance reports and `Ayın Okurları` award PDFs; pausable server-side cover search, and generated covers for books without one.
-- **Printed Student Cards & Read-Only Portal:** A4 sheets of 10 cards (2×5), each with a random Code 128 barcode for the desk and a 6-digit card code; a student has one valid card at a time. Students sign in with school number and card code and see `Okuduklarım` (books read), `Ödünç & Rezervasyonlarım` (loans and reservations) and `Okulda Popüler Kitaplar` (popular books); renewals and reservations are made at the desk.
-- **KVKK & Security Defaults:** Never requests, stores, or logs Turkish National ID numbers (`T.C. Kimlik No`). Stores only a salted `scrypt` hash of each student's card code; cancelling the card, printing it again or deactivating the student ends the old barcode, code and open sessions together, and failed attempts are limited per IP address and student. Historical student and copy records use soft-delete semantics (`is_active = false` / `deleted_at`). Enforces strict `school_id` isolation (including PostgreSQL constraints), Argon2id password hashing, rotating `HttpOnly` refresh cookies, strict Content-Security-Policy, and non-PII logs.
+When a library keeps its records in a notebook, “Where is this book?” is answered by leafing through pages. FARABİ takes
+the notebook's place. Books are lent and returned by scanning a barcode, like at a supermarket till, and the program keeps
+the record.
 
-## Screenshots
+- **Books can be found.** A student types the title and sees which shelf the book is on, or that it is on loan.
+- **Late books are not forgotten.** One list shows who still has which book, and it downloads as an Excel file.
+- **It works when the internet is down.** The program runs on one computer at the school; the others open it in a browser
+  over the school network.
+- **An old computer is enough.** It was made with library PCs of 3–4 GB of memory in mind. The browser has to be up to date.
+- **Student data stays at the school.** The national ID number is never asked for.
 
-| Screen | Preview |
-| --- | --- |
-| **Break-Time Shelf Locator (Kiosk)** — splits shelf `A1` into **Bu Rafta Mevcut** and **Ödünçte** (return date only, zero PII) | ![Break-Time Shelf Locator](docs/assets/kiosk-shelf-locator.png) |
-| **Student Portal: Books Read** (`1366×768`) — read-only history with generated covers | ![Student Portal: Books Read](docs/assets/student-read-books.png) |
-| **Student Portal: Loans & Reservations** (Mobile `390×844`) — due dates and place in the queue | <img src="docs/assets/student-loans-mobile.png" alt="Student Portal: Loans and Reservations (Mobile)" width="260" /> |
-| **Bulk Shelf Grid (`A1`–`B4`) & Offline QR Labels** — batch creation, bulk actions, A4 vector QR sticker PDF | ![Bulk Shelf Grid and QR Labels](docs/assets/shelves-and-qr.png) |
-| **Theme Engine (`Kağıt` / `Gece` / `AMOLED`)** — 3 surfaces × 8 WCAG AA accents | ![Theme Engine Comparison](docs/assets/theme-engine.png) |
+The first pilot installation was prepared for Farabi Anadolu Lisesi, a high school in Düzce, Türkiye.
 
-## Quick Start
+## How it works
 
-### School LAN Deployment (Pardus 23 / Debian 12)
-Deploy the low-RAM Docker Compose stack (`~1.3 GB` total cap; Nginx `:8080` public on LAN, PostgreSQL 16 and Fastify API internal):
+Lending a book takes two scans:
 
-```bash
-bash scripts/ops/setup-pardus.sh
-```
+<p align="center"><img src="docs/assets/readme/steps.png" width="840" alt="Three steps: a barcode reader scans the student's card, then the label on the book, then the due date appears"></p>
 
-See [docs/lan-deployment.md](docs/lan-deployment.md) for prerequisites, initial admin bootstrap (`create-school-admin`), recovery of a forgotten admin password (`reset-admin-password`), firewall rules, automatic daily `pg_dump` backups kept for 14 days, restoring them (`restore-db.sh`), and optional `--with-tls` LAN HTTPS setup.
+1. **Scan the student's card.** FARABİ prepares the cards, and the school prints them.
+2. **Scan the label on the book.** The barcode labels are printed from FARABİ, too.
+3. **The book is lent.** The due date appears on the screen, and students see it on their own page.
 
-### Local Development
-Requirements: Node.js `>= 22`, `pnpm >= 9.15.0`, and Docker Compose (or local PostgreSQL 16).
+When the book comes back, scanning its label is enough. If somebody is waiting for it, the screen says so.
+
+## Who sees what?
+
+### Everybody, during a break: the shelf locator
+
+No sign-in is needed. It shows which shelf a book is on and whether it is available, and **never who borrowed it**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/locator-dark.png">
+    <img src="docs/assets/readme/locator-light.png" width="840" alt="A search for “se” in the shelf locator: four books with their covers, whether they are on the shelf or on loan, and their shelf codes">
+  </picture>
+</p>
+
+### Library staff: the circulation desk
+
+Lending and returning happen on one screen. Without a barcode reader, the school number and the book number can be typed.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/desk-dark.png">
+    <img src="docs/assets/readme/desk-light.png" width="840" alt="The circulation desk: the selected student, the field for scanning a book, and the loan and the return made a moment ago">
+  </picture>
+</p>
+
+<table>
+  <tr>
+    <th width="40%">Students</th>
+    <th width="60%">Librarians and administrators</th>
+  </tr>
+  <tr>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/phone-dark.png"><img src="docs/assets/readme/phone-light.png" width="250" alt="The student portal: the borrowed book, its due date, and the book the student is waiting for"></picture></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/reports-dark.png"><img src="docs/assets/readme/reports-light.png" width="400" alt="Reports: numbers of titles, loans and late books, and a chart of loans and returns by month"></picture></td>
+  </tr>
+  <tr>
+    <td valign="top">They sign in with school number and card code and see their loans, due dates and the books they have read.</td>
+    <td valign="top">They see the numbers of books and loans, what is late, what was not returned by the end of term, and the readers of the month.</td>
+  </tr>
+</table>
+
+<sub>All screens are from the app itself. The students are made up and the books are examples.</sub>
+
+<details>
+<summary><b>More screens</b></summary>
+
+<br>
+
+**Okuduklarım (books I have read).** What the student has borrowed and returned. FARABİ draws a cover for books without one.
+
+![The page Okuduklarım in the student portal](docs/assets/student-read-books.png)
+
+**Shelves.** Shelves are created and edited in bulk, and each gets a printed QR label.
+
+![The list of shelves with the button for QR labels](docs/assets/shelves-and-qr.png)
+
+**Appearance.** Kağıt (paper), Gece (night) and AMOLED, each with eight accent colors.
+
+![The Kağıt, Gece and AMOLED surfaces side by side](docs/assets/theme-engine.png)
+
+</details>
+
+## Features
+
+| Feature | What it does |
+|---|---|
+| **Starts from your lists** | Imports books from the Ministry's Excel layout (MEB) or the school's own list, and students from an e-Okul list. A preview shows what will happen first. |
+| **Cards and labels** | Prepares student cards, book labels and shelf labels as A4 PDFs. |
+| **Reservations** | Keeps a queue for a book on loan. When it comes back, it is held for the next student. |
+| **Periods and limits** | The school sets the loan period, renewals and the number of books per person. Teachers have a limit of their own. |
+| **Shelves** | Books are put on a shelf by scanning their labels one after another; all books of a shelf move to another one in one go. |
+| **Stocktaking** | Shelves are counted by scanning; missing, misplaced and unregistered books are listed separately. |
+| **Damage and loss** | Tracks the repair of a damaged book. A lost book leaves the student's account and can be restored when it turns up. |
+| **Reports** | Late books and books not returned by the end of term as Excel files, the award for the readers of the month as a PDF. |
+| **Staff accounts** | Administrators, librarians and duty students each see only the screens of their job. |
+| **Book covers** | The server looks for missing covers online and draws its own when it finds none. |
+| **Backups** | The server makes a backup every day by itself and keeps it for 14 days. |
+
+**Limits to know about:**
+
+- It opens only on devices connected to the school network; students cannot reach it from home.
+- The interface is in Turkish only. There is no phone app; everything opens in a browser.
+- Students cannot renew or reserve books in the portal; both are done at the desk.
+- Scanning with the camera of a phone or tablet needs HTTPS on the school network (`--with-tls`). A USB barcode reader does
+  not.
+- Backups stay on the same computer. Copy them to a USB stick once a week.
+
+## Installation
+
+Somebody at ease with a terminal, ideally the school's IT teacher, installs it once. After that, everybody only uses a
+browser.
+
+**You need:** a computer on the school network that is on while the library is open (Pardus 23, Debian 12 or Windows), the
+internet during installation, a printer and a USB barcode reader.
+
+### Pardus 23 and Debian 12
+
+1. [Install Docker](docs/lan-deployment.md#1-prerequisites-pardus-23--debian-12) (the guide has the commands to copy).
+2. Download and install FARABİ:
+
+   ```bash
+   git clone https://github.com/order-afk/farabi.git
+   cd farabi
+   bash scripts/ops/setup-pardus.sh
+   ```
+
+3. Enter your school and its first administrator. The command asks its questions in Turkish:
+
+   ```bash
+   docker compose -f docker-compose.lan.yml --env-file .env.lan exec farabi-api ./node_modules/.bin/tsx src/cli/create-school-admin.ts
+   ```
+
+4. Open the address that the installer printed at the end in a browser: `http://<SERVER_IP>:8080`
+
+Add a second administrator first, so that the school keeps access when one of them leaves. Importing lists, printing cards
+and daily use are explained step by step in the [handover and operations guide](docs/devir-kilavuzu.md) (in Turkish).
+
+### Windows
+
+Runs with Docker Desktop and WSL2 (Ubuntu). The commands are the same, with a few more steps for the network:
+[Windows installation](docs/devir-kilavuzu.md#b-windows-docker-desktop--wsl2) (in Turkish).
+
+### Updating
+
+Get the new version with `git pull` and run the installation command again. The script makes a backup first; if the update
+fails, the old version starts again.
+
+## Questions
+
+**Does it cost anything?**<br>
+No. There is no subscription, no advertising and no paid edition.
+
+**Does it need the internet?**<br>
+For installation, for updates and while it looks for book covers. Lending, returning and finding a shelf work on the school
+network without it.
+
+**What does it store about students?**<br>
+First and last name, school number, class and section, and what they do in the library. A student list with any other column,
+such as a national ID or phone number, is refused.
+
+**What if a student loses the card?**<br>
+It is cancelled or printed again. The barcode and the code of the old card stop working at once.
+
+**What if an administrator forgets the password?**<br>
+Another administrator resets it. If none can sign in any more, [one command](docs/lan-deployment.md#when-no-administrator-can-sign-in)
+on the server does.
+
+**Can I try it with sample data first?**<br>
+Yes, add `--with-demo-seed` to the installation command. Do not use it on a server that will hold a school's real data.
+
+## Privacy and security
+
+- All records stay on the server at the school. While it looks for covers, only the ISBN, or the title and author, is sent
+  out.
+- The shelf locator, which needs no sign-in, shows no personal data. The school administrator can turn it off altogether.
+- Card codes and passwords are not stored in readable form. After repeated failed sign-ins there is a waiting time.
+- FARABİ is made for the school network only. Do not expose the server to the internet.
+
+<details>
+<summary><b>Technical details</b></summary>
+
+<br>
+
+- Card codes are stored as salted `scrypt` hashes and passwords as Argon2id hashes. Refresh cookies are `HttpOnly` and rotate
+  on every use.
+- The data of each school is separated by `school_id`, which PostgreSQL constraints enforce as well.
+- Students and copies with a history are never deleted, only deactivated (`is_active = false` / `deleted_at`).
+- The Content-Security-Policy allows FARABİ's own files only. Logs hold no personal data.
+- Only port `8080` (and `8443` with HTTPS) is open to the school network; the database and the API cannot be reached.
+
+</details>
+
+## Development
+
+A modular monolith in one repository, without microservices, Redis or Kafka. The server stack is capped at about 1.3 GB of
+memory in total.
+
+| Directory | Contents |
+|---|---|
+| `apps/farabi-api` | Fastify, TypeScript, Drizzle ORM, PostgreSQL 16, Zod; PDF and Excel output |
+| `apps/farabi-web` | React, Vite, Tailwind CSS; no external fonts, CDN or continuous animations |
+| `packages/farabi-shared` | Shared schemas, barcode and ISBN rules |
+| `database` | Ordered SQL migrations and synthetic sample data |
+| `scripts/ops` | Installation, backup, restore and HTTPS scripts |
+
+Requires Node.js 22 or later, pnpm 9.15 or later and Docker Compose:
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm db:up
-pnpm run skills:check
 pnpm lint && pnpm typecheck
 pnpm --filter @farabi/shared test
-pnpm --filter @farabi/web build
 ```
 
-Run the API and web dev servers in separate terminals:
+Start the API and the web server in separate terminals: `pnpm dev:api` and `pnpm dev:web`.
 
-```bash
-pnpm dev:api
-pnpm dev:web
-```
-
-Regenerate all README screenshots and `docs/assets/social-preview.png` (`1280×640`) from synthetic demo data:
+The pictures on this page come from the app itself, with synthetic data only. To renew them after a change to the interface:
 
 ```bash
 pnpm db:up
 pnpm run screenshots:readme
 ```
 
-## Architecture & Repository Layout
+**Documents**
 
-- `apps/farabi-api` — Fastify 5, TypeScript, Drizzle ORM, PostgreSQL 16, Zod, offline PDF/Excel generation (`pdf-lib`, `bwip-js`, `read-excel-file`, `write-excel-file`)
-- `apps/farabi-web` — React 19, Vite 8, Tailwind CSS 4, legacy-PC web client + `@zxing/library` offline camera fallback
-- `packages/farabi-shared` — Shared domain constants, Zod schemas, barcode and ISBN parsers
-- `database/` — Ordered PostgreSQL 16 migrations (`0000`–`0014`) and synthetic pilot seed
-- `scripts/ops/` — Pardus setup, transactional migration, 14-day backup/restore, LAN TLS, and verification scripts
+- [Handover and operations guide](docs/devir-kilavuzu.md): for librarians and IT teachers (in Turkish)
+- [Installation on the school network](docs/lan-deployment.md): server, backups and HTTPS in detail
+- [Release notes](CHANGELOG.md)
+- [AGENTS.md](AGENTS.md): architecture rules and contribution principles
 
-## Documentation & License
+## Legal notice and license
 
-- [Release Notes (`v2.4.0`)](CHANGELOG.md)
-- [School Handover & Operations Guide (Turkish)](docs/devir-kilavuzu.md)
-- [School LAN Deployment Guide (Pardus 23 / Debian 12)](docs/lan-deployment.md)
-- [Engineering & Agent Constitution](AGENTS.md)
-- [License — GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
+FARABİ is an independent project and not official software of the Turkish Ministry of National Education. Processing student
+data in line with data protection law (KVKK) is the responsibility of the institution that installs and uses it.
+
+Distributed under the [GNU Affero General Public License v3](LICENSE): you may use, change and share it. If you let others use
+a modified version, you have to offer them its source code. There is no warranty.

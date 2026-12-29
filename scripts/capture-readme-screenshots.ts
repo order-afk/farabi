@@ -5,6 +5,14 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "@playwright/test";
+import {
+  farabiMark,
+  HERO_SIZE,
+  heroHtml,
+  renderArtwork,
+  STEPS_SIZE,
+  stepsHtml,
+} from "./readme-artwork";
 
 /**
  * Reproducible README screenshot & GitHub social-preview generator for FARABİ.
@@ -12,7 +20,8 @@ import { chromium, type Browser, type Page } from "@playwright/test";
  * - Runs exclusively against synthetic demo data (`database/seeds/seed.ts` +
  *   idempotent API enrichment with public-domain books and `SYN-*` students).
  * - Never touches production data or modifies application source files.
- * - Produces 6 UI screenshots + 1280x640 offline GitHub Social Preview in `docs/assets/`.
+ * - Produces 6 UI screenshots + 1280x640 offline GitHub Social Preview in `docs/assets/`, and the
+ *   drawings and light/dark screens at the top of both READMEs in `docs/assets/readme/`.
  *
  * Usage:
  *   pnpm db:up
@@ -28,6 +37,7 @@ import { chromium, type Browser, type Page } from "@playwright/test";
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 const ASSETS_DIR = path.join(REPO_ROOT, "docs", "assets");
+const README_ASSETS_DIR = path.join(ASSETS_DIR, "readme");
 
 const API_BASE_URL =
   process.env.SCREENSHOT_API_URL ?? "http://127.0.0.1:3000";
@@ -1119,15 +1129,9 @@ async function captureSocialPreview(
   <section class="left">
     <div>
       <div class="brand">
-        <svg width="52" height="52" viewBox="0 0 52 52" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <rect x="1" y="1" width="50" height="50" rx="8" fill="#a34323" />
-          <path d="M13 17.5C13 15.8431 14.3431 14.5 16 14.5H24.5V37.5H16C14.3431 37.5 13 36.1569 13 34.5V17.5Z" fill="#fffdf8" />
-          <path d="M39 17.5C39 15.8431 37.6569 14.5 36 14.5H27.5V37.5H36C37.6569 37.5 39 36.1569 39 34.5V17.5Z" fill="#f7f3eb" />
-          <rect x="24.5" y="14.5" width="3" height="23" fill="#7e3118" />
-          <line x1="16.5" y1="21" x2="22" y2="21" stroke="#a34323" stroke-width="1.8" stroke-linecap="round" />
-          <line x1="16.5" y1="25.5" x2="22" y2="25.5" stroke="#c7bdae" stroke-width="1.8" stroke-linecap="round" />
-          <line x1="30" y1="21" x2="35.5" y2="21" stroke="#39776f" stroke-width="1.8" stroke-linecap="round" />
-          <line x1="30" y1="25.5" x2="35.5" y2="25.5" stroke="#c7bdae" stroke-width="1.8" stroke-linecap="round" />
+        <svg width="52" height="52" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect width="32" height="32" rx="7" fill="#a34323" />
+          <g transform="translate(4 4)">${farabiMark("#ffffff", "#f4c46a")}</g>
         </svg>
         <div>
           <div class="wordmark-title">FARABİ</div>
@@ -1186,6 +1190,162 @@ async function captureSocialPreview(
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: outputPath, type: "png", animations: "disabled" });
   await context.close();
+}
+
+/** Saves the page as the README shows it: in Kağıt, and in Gece for readers with a dark GitHub. */
+async function captureLightAndDark(page: Page, name: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const [surface, suffix] of [
+    ["paper", "light"],
+    ["night", "dark"],
+  ] as const) {
+    await setAppearance(page, surface);
+    const file = path.join(README_ASSETS_DIR, `${name}-${suffix}.png`);
+    await page.screenshot({ path: file, type: "png", animations: "disabled" });
+    files.push(file);
+  }
+  await setAppearance(page, "paper");
+  return files;
+}
+
+/** The pictures at the top of README.md and README.en.md. Expects FRB-000006 to be lent to SYN-0901. */
+async function captureReadmeShowcase(browser: Browser): Promise<string[]> {
+  await mkdir(README_ASSETS_DIR, { recursive: true });
+  const generated: string[] = [];
+
+  // Narrower than the desktop screenshots, so that the text stays readable in GitHub's column.
+  const staffContext = await browser.newContext({
+    viewport: { width: 1000, height: 780 },
+    deviceScaleFactor: 1.6,
+    locale: "tr-TR",
+    timezoneId: "Europe/Istanbul",
+  });
+  const staffPage = await staffContext.newPage();
+  await uiLoginAsLibrarian(staffPage);
+  await openStaffPage(staffPage, "nav-circulation");
+
+  // Dolaşım Masası: the book comes back and goes out again.
+  await staffPage.getByTestId("desk-mode-return").click();
+  await staffPage.getByTestId("desk-copy-input").fill("FRB-000006");
+  await staffPage.getByTestId("desk-return-submit").click();
+  await staffPage.getByTestId("desk-session-log").waitFor({ state: "visible" });
+  await staffPage.getByTestId("desk-mode-checkout").click();
+  await staffPage.getByTestId("desk-student-input").fill(SYNTHETIC_STUDENT_NUMBER);
+  await staffPage.getByTestId("desk-select-student-submit").click();
+  await staffPage.getByTestId("desk-selected-student").waitFor({ state: "visible" });
+  await staffPage.getByTestId("desk-copy-input").fill("FRB-000006");
+  await staffPage.getByTestId("desk-checkout-submit").click();
+  await staffPage
+    .getByTestId("desk-feedback")
+    .filter({ hasText: "Ödünç verildi" })
+    .waitFor({ state: "visible" });
+  await waitForPageSettled(staffPage);
+  generated.push(...(await captureLightAndDark(staffPage, "desk")));
+
+  // Raporlar
+  await staffPage.setViewportSize({ width: 820, height: 940 });
+  await openStaffPage(staffPage, "nav-reports");
+  await staffPage.getByRole("heading", { name: "Raporlar" }).first().waitFor({ state: "visible" });
+  await waitForPageSettled(staffPage);
+  generated.push(...(await captureLightAndDark(staffPage, "reports")));
+  await staffContext.close();
+
+  // Teneffüs Raf Bulucu, after a search. Loaded once per surface: its theme button names the surface.
+  const kioskContext = await browser.newContext({
+    viewport: { width: 1000, height: 632 },
+    deviceScaleFactor: 1.6,
+    locale: "tr-TR",
+    timezoneId: "Europe/Istanbul",
+  });
+  const kioskPage = await kioskContext.newPage();
+  await kioskPage.goto(`${WEB_BASE_URL}/?kiosk=${SCHOOL_CODE}`, { waitUntil: "networkidle" });
+  for (const [surface, suffix] of [
+    ["paper", "light"],
+    ["night", "dark"],
+  ] as const) {
+    await setAppearance(kioskPage, surface);
+    await kioskPage.reload({ waitUntil: "networkidle" });
+    const searchBox = kioskPage.locator("input").first();
+    await searchBox.fill("se");
+    await searchBox.press("Enter");
+    await kioskPage.getByText("Toplam 5 eser").waitFor({ state: "visible" });
+    await waitForPageSettled(kioskPage);
+    const file = path.join(README_ASSETS_DIR, `locator-${suffix}.png`);
+    await kioskPage.screenshot({ path: file, type: "png", animations: "disabled" });
+    generated.push(file);
+  }
+  await kioskContext.close();
+
+  // The locator's card and the cover of the missing book, large enough for the drawings.
+  const cardContext = await browser.newContext({
+    viewport: { width: 360, height: 900 },
+    deviceScaleFactor: 3,
+    locale: "tr-TR",
+    timezoneId: "Europe/Istanbul",
+  });
+  const cardPage = await cardContext.newPage();
+  await cardPage.goto(`${WEB_BASE_URL}/?kiosk=${SCHOOL_CODE}&shelf=A1`, { waitUntil: "networkidle" });
+  const locatorCard = cardPage
+    .getByTestId("kiosk-shelf-on-loan")
+    .getByTestId("kiosk-result-card")
+    .filter({ hasText: "Araba Sevdası" });
+  await locatorCard.waitFor({ state: "visible" });
+  await waitForPageSettled(cardPage);
+  const locatorCardPng = await locatorCard.screenshot({ type: "png" });
+  const coverPng = await locatorCard.getByTestId("book-cover").screenshot({ type: "png" });
+  await cardContext.close();
+
+  // Öğrenci portalı on a phone
+  const phoneContext = await browser.newContext({
+    viewport: MOBILE_VIEWPORT,
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    locale: "tr-TR",
+    timezoneId: "Europe/Istanbul",
+  });
+  const phonePage = await phoneContext.newPage();
+  await uiLoginAsStudent(phonePage);
+  await phonePage.getByTestId("bottom-nav-my-loans").click();
+  await phonePage.getByTestId("student-reservations-list").waitFor({ state: "visible" });
+  await waitForPageSettled(phonePage);
+  await phonePage.setViewportSize({ width: MOBILE_VIEWPORT.width, height: 690 });
+  generated.push(...(await captureLightAndDark(phonePage, "phone")));
+  await phoneContext.close();
+
+  const loanContext = await browser.newContext({
+    viewport: { width: 300, height: 844 },
+    deviceScaleFactor: 3,
+    isMobile: true,
+    hasTouch: true,
+    locale: "tr-TR",
+    timezoneId: "Europe/Istanbul",
+  });
+  const loanPage = await loanContext.newPage();
+  await uiLoginAsStudent(loanPage);
+  await loanPage.getByTestId("bottom-nav-my-loans").click();
+  const loanCard = loanPage.getByTestId("student-loans-list").locator(":scope > *").first();
+  await loanCard.waitFor({ state: "visible" });
+  await waitForPageSettled(loanPage);
+  const loanCardPng = await loanCard.screenshot({ type: "png" });
+  await loanContext.close();
+
+  const heroPath = path.join(README_ASSETS_DIR, "hero.png");
+  await renderArtwork(browser, heroHtml(locatorCardPng), HERO_SIZE, heroPath);
+  const stepsPath = path.join(README_ASSETS_DIR, "steps.png");
+  await renderArtwork(browser, stepsHtml(coverPng, loanCardPng), STEPS_SIZE, stepsPath);
+  generated.push(heroPath, stepsPath);
+
+  return generated;
+}
+
+/** Below 1024 pixels the menu is behind a button. */
+async function openStaffPage(page: Page, navTestId: string): Promise<void> {
+  const target = page.getByTestId(navTestId);
+  if (!(await target.first().isVisible())) {
+    await page.getByTestId("mobile-menu-button").click();
+  }
+  await target.first().click();
 }
 
 async function captureAllAssets(browser: Browser): Promise<string[]> {
@@ -1396,7 +1556,10 @@ async function main(): Promise<void> {
       ...(executablePath ? { executablePath } : {}),
     });
 
-    const files = await captureAllAssets(browser);
+    const files = [
+      ...(await captureAllAssets(browser)),
+      ...(await captureReadmeShowcase(browser)),
+    ];
 
     console.log("\n[screenshots] Generated assets:");
     let totalBytes = 0;

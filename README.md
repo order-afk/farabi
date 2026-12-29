@@ -1,121 +1,266 @@
-Türkçe | [English](README.en.md)
+<p align="right">Türkçe | <a href="README.en.md">English</a></p>
 
-# FARABİ — Bilgiyle Geleceğe
+<p align="center"><img src="docs/assets/readme/logo.svg" width="104" height="104" alt="FARABİ logosu: iki rafa dizilmiş kitaplar F harfini ve bir barkodu oluşturuyor, bir kitap yana yatmış"></p>
 
-**Sürüm:** `v2.4.0` · **Lisans:** [GNU AGPL v3](LICENSE)
+<h1 align="center">FARABİ</h1>
 
-**FARABİ**, yerel okul ağlarında (**Pardus 23 / Debian 12**, 3–4 GB RAM ve HDD donanımlı kütüphane istemcileri dâhil) çevrimdışı öncelikli çalışmak üzere geliştirilmiş, çok kiracılı bir **Okul Kütüphanesi Yönetim Sistemi ve Öğrenci Portalı**dır. İlk pilot kurulumu **Farabi Anadolu Lisesi (Düzce)** için hazırlanmıştır; tek bir merkezi Linux sunucusuna veya okul içi sunucuya ek mikroservis bağımlılığı olmadan kurulabilir.
+<p align="center"><b>Hangi kitap nerede, kimde, ne zaman dönecek?</b><br>Okul kütüphaneleri için ücretsiz ve açık kaynaklı program.</p>
 
-![FARABİ Dolaşım Masası — Kağıt + Kiremit varsayılan arayüzü](docs/assets/circulation-desk.png)
+<p align="center">
+  <a href="#kurulum"><img src="docs/assets/readme/install-tr.svg" height="64" alt="Okulunuza kurun: Pardus ve Windows için ücretsiz"></a>
+</p>
 
-> Aşağıdaki tüm ekran görüntüleri gerçek öğrenci verisi içermez; yalnızca sentetik demo verileriyle (`SYN-*`, kamu malı eserler) [`pnpm run screenshots:readme`](scripts/capture-readme-screenshots.ts) komutuyla yeniden üretilir.
+<p align="center">
+  <a href="CHANGELOG.md"><img alt="Son sürüm" src="https://img.shields.io/github/v/tag/order-afk/farabi?sort=semver&style=flat&label=s%C3%BCr%C3%BCm&labelColor=1F1C18&color=A34323"></a>
+  <img alt="Günlük kullanımda internet gerekmez" src="https://img.shields.io/badge/internet-g%C3%BCnl%C3%BCk%20i%C5%9Fte%20gerekmez-0B525B?style=flat&labelColor=1F1C18">
+  <img alt="T.C. kimlik numarası istenmez" src="https://img.shields.io/badge/T.C.%20kimlik%20no-istenmez-0B525B?style=flat&labelColor=1F1C18">
+  <img alt="Arayüz dili Türkçe" src="https://img.shields.io/badge/aray%C3%BCz-T%C3%BCrk%C3%A7e-0B525B?style=flat&labelColor=1F1C18">
+  <a href="LICENSE"><img alt="Lisans: GNU AGPL v3" src="https://img.shields.io/badge/lisans-AGPL--3.0-0B525B?style=flat&labelColor=1F1C18"></a>
+</p>
 
-## Temel Mimari ve Tasarım İlkeleri
+<p align="center">
+  <img src="docs/assets/readme/hero.png" width="840" alt="Kitap dolu bir rafta tek bir boşluk var. Boşluktan çıkan ok FARABİ'nin kartını gösteriyor: Araba Sevdası, raf A1, tahmini dönüş 13.01.2027">
+  <br>
+  <sub>Raftaki boşluğun cevabı: kitap ödünçte, dönüş günü belli. Kart FARABİ'nin kendi ekranından; raf çizim, kitaplar ve tarihler örnektir.</sub>
+</p>
 
-### 64 MB VRAM ve Çevrimdışı Öncelikli Arayüz
-- **Harici bağımlılık yok:** Arayüzde dış CDN, harici yazı tipi, `backdrop-filter` veya sürekli `@keyframes` animasyonu kullanılmaz.
-- **3 Yüzey × 8 Vurgu Tema Motoru:** `Kağıt` (varsayılan, `#f7f3eb`), `Gece` (`#15171c`) ve `AMOLED` (`#000000`) yüzeylerinin tamamı 8 vurgu rengiyle (varsayılan `Kiremit`, `#a34323`) 24/24 WCAG AA (≥ 4.5:1) kontrast sağlar; barkod alanlarında beyaz sessiz bölge koruması korunur.
-- **Düşük bellek bütçesi:** Okul yerel ağı Docker yığını (PostgreSQL 16 + Fastify API + Nginx + günlük yedek) toplam `~1,3 GB` RAM sınırıyla çalışır; sayfa yanıtları kapak görsellerini ayrı önbellekli uç noktadan yükler.
+## Neden FARABİ?
 
-### Sıfır Kişisel Verili Teneffüs Raf Bulucu (Kiosk)
-- Oturum açmadan (`/?kiosk=<OKUL_KODU>&shelf=<RAF>`) teneffüs bilgisayarı veya raf QR kodu üzerinden çalışır; okul yöneticisi dilediğinde tek anahtarla kapatabilir.
-- Kayıp, hasarlı, onarımda, ayıklanmış, rezerve ve ödünç verilemeyen nüshalar gizlenir; seçili raf **“Bu Rafta Mevcut”** ve **“Ödünçte”** olarak iki bölümde gösterilir.
-- Ödünçteki kitaplarda yalnızca tahmini dönüş tarihi (`GG.AA.YYYY`) gösterilir; ödünç alan kişi, öğrenci numarası veya bağış notu API yanıtına eklenmez. Kiosk açıldığında tarayıcıdaki mevcut personel/öğrenci oturumu sunucu onayıyla kapatılır.
+Kütüphane kaydı defterde tutulunca “Bu kitap nerede?” sorusunun cevabı sayfa karıştırarak bulunur. FARABİ o defterin
+yerini alır. Kitaplar, market kasasındaki gibi barkod okutularak verilir ve geri alınır; kaydı program tutar.
 
-### Gerçek Okul Kütüphanesi İş Akışları
-- **`Materyal != Nüsha` ayrımı:** Bibliyografik kayıtlar ile fiziksel demirbaş nüshaları ayrı tutulur; ödünç, iade, raf atama ve hasar kayıtları her zaman nüsha (`copy_id`) üzerinden işlenir. Eser bilgileri `Bilgileri Düzenle` ile sonradan düzeltilir, eksik ISBN okutularak eklenir.
-- **Barkod ve dolaşım masası:** USB HID klavye-barkod okuyucularla 2 okutmalı ödünç verme, 1 okutmalı iade, süre uzatma, FIFO rezervasyon kuyruğu, kayıp ödünç kapatma/bulundu işlemi, öğretmen hesapları ve ayrı öğretmen ödünç limiti (`maxTeacherLoans`). İsteğe bağlı yerel ağ HTTPS (`--with-tls`) ile çevrimdışı kamera tarama (Code 128, EAN-13/EAN-8).
-- **Fiziksel raf düzeni ve çevrimdışı etiketler:** `Birimler` ekranında `A1`–`D4` toplu raf dizisi oluşturma, toplu aktif/pasif/taşıma/silme, dolu rafların kitaplarını tek seferde başka rafa geçirme (`Başka Rafa Taşı`), kitap etiketlerini art arda okutarak rafa yerleştirme (`Kitapları Rafa Yerleştir`) ve saf TypeScript ISO/IEC 18004 vektör QR raf etiketi (A4 3×5 PDF). Ayrıca dahili `DejaVuSans` Türkçe yazı tipleriyle A4 Code 128 kitap etiketi PDF üretimi.
-- **Basılı öğrenci kartları:** `Öğrenciler` ekranından kartsız öğrenciler, bir sınıf veya seçilen öğrenciler için A4 sayfada 10 kart (2×5); her kartta masada okutulan rastgele Code 128 barkod ve portala giriş için 6 haneli kart kodu bulunur. Öğrencinin aynı anda tek geçerli kartı olur.
-- **Görevli hesapları:** Okul yöneticisi `Görevliler` ekranında kütüphaneci, görevli öğrenci ve başka yönetici hesapları açar, pasife alır ve unutulan parolaları sıfırlar. Okul yöneticisiz kalmaz; hiçbir yönetici giremiyorsa parola sunucudan tek komutla sıfırlanır (`reset-admin-password`).
-- **MEB Excel aktarımı ve raporlar:** MEB 6 sütunlu `.xlsx` önizleme/onaylı içe-dışa aktarım (formül enjeksiyon korumalı; okulun kendi listesindeki `Kitabın Adı`, `Yazarı`, `Kitabın Sayısı` gibi başlıkları da tanır; aynı liste yeniden aktarıldığında eserler çiftlenmez, istenirse yalnızca mevcut eserlerin eksik ISBN, yazar, yayınevi ve yıl bilgisi tamamlanır), e-Okul sütun adlarını tanıyan KVKK izin listeli toplu öğrenci aktarımı, sınıf/şube bazında toplu pasife alma, gecikenler ve dönem sonu ilişik kesme `.xlsx` dışa aktarımı, `Ayın Okurları` A4 ödül belgesi.
-- **Salt okunur öğrenci portalı:** Öğrenci, okul numarası ve kart koduyla girer; `Okuduklarım`, `Ödünç & Rezervasyonlarım` ve `Okulda Popüler Kitaplar` sayfalarını görür. Süre uzatma ve rezervasyon masada yapılır.
-- **Kitap kapakları:** Eksik kapaklar sunucu tarafında ISBN ile, yönetici başlatırsa başlık ve yazarla da aranır (Open Library / isteğe bağlı Google Books); iş duraklatılıp sürdürülebilir. Kapağı bulunmayan kitaba çevrimdışı, geometrik bir kapak çizilir.
+- **Aranan kitap bulunur.** Öğrenci kitabın adını yazar, hangi rafta olduğunu ya da ödünçte olduğunu görür.
+- **Geciken kitap unutulmaz.** Kimde hangi kitabın kaldığı tek listede durur, Excel olarak indirilir.
+- **İnternet kesilse de çalışır.** Program okuldaki bir bilgisayara kurulur, öbürleri okul ağından tarayıcıyla açar.
+- **Eski bilgisayar yeter.** 3–4 GB bellekli kütüphane bilgisayarları düşünülerek yapıldı; tarayıcının güncel olması
+  gerekir.
+- **Öğrenci bilgisi okulda kalır.** T.C. kimlik numarası hiçbir yerde istenmez.
 
-### KVKK ve Güvenlik İlkeleri
-- Hiçbir veritabanı tablosunda, formda, kullanıcı adında veya günlükte **T.C. Kimlik No** istenmez, saklanmaz veya kaydedilmez.
-- Öğrenci kart kodlarının yalnızca tuzlu `scrypt` özeti saklanır; kart iptal edildiğinde, yeniden basıldığında veya öğrenci pasife alındığında eski barkod, kod ve açık oturumlar birlikte geçersiz olur. Hatalı giriş denemeleri IP adresi ve öğrenci bazında sınırlanır.
-- Geçmiş kaydı bulunan öğrenci ve nüshalar fiziksel olarak silinmez (`is_active = false` / `deleted_at`).
-- Okul bazlı sıkı `school_id` izolasyonu (PostgreSQL kısıtları dâhil), Argon2id parola özetleme, dönen `HttpOnly` yenileme çerezleri, katı Content-Security-Policy ve kişisel veri içermeyen uygulama/sunucu günlükleri.
+İlk pilot kurulumu Farabi Anadolu Lisesi (Düzce) için hazırlandı.
 
-## Ekran Görüntüleri
+## Nasıl çalışır?
 
-### Teneffüs Raf Bulucu (Kiosk)
-Oturumsuz kiosk ekranı seçili raftaki nüshaları **Bu Rafta Mevcut** ve **Ödünçte** başlıklarıyla ayırır; ödünçteki nüshalarda yalnızca tahmini dönüş tarihini gösterir.
+Bir kitabı ödünç vermek iki okutma sürer:
 
-![FARABİ Teneffüs Raf Bulucu — Bu Rafta Mevcut ve Ödünçte görünümü](docs/assets/kiosk-shelf-locator.png)
+<p align="center"><img src="docs/assets/readme/steps.png" width="840" alt="Üç adım: barkod okuyucu öğrenci kartını okuyor, sonra kitabın etiketini okuyor, sonra kitabın son teslim tarihi görünüyor"></p>
 
-### Salt Okunur Öğrenci Portalı
-Öğrenciler okuyup iade ettikleri kitapları, üzerlerindeki kitapların teslim tarihlerini ve rezervasyon sıralarını görür. Kapağı olmayan kitaplarda FARABİ'nin çizdiği kapak yer alır.
+1. **Öğrencinin kartı okutulur.** Kartları FARABİ hazırlar, okul yazıcısından basılır.
+2. **Kitabın etiketi okutulur.** Barkodlu etiketler de FARABİ'den basılır.
+3. **Kitap verilmiştir.** Son teslim tarihi ekranda çıkar, öğrenci de kendi sayfasında görür.
 
-| Okuduklarım (Masaüstü — `1366×768`) | Ödünç & Rezervasyonlarım (Mobil — `390×844`) |
-| --- | --- |
-| ![FARABİ Öğrenci Portalı — Okuduklarım](docs/assets/student-read-books.png) | <img src="docs/assets/student-loans-mobile.png" alt="FARABİ Öğrenci Portalı — Ödünç ve Rezervasyonlarım (Mobil)" width="260" /> |
+Kitap geri geldiğinde yalnızca etiketini okutmak yeter. O kitabı bekleyen başka biri varsa ekran bunu söyler.
 
-### Toplu Raf Düzeni (`A1`–`B4`) ve Çevrimdışı QR Etiketler
-Kütüphane birimleri altında satır/sütun aralığıyla toplu raf dizisi oluşturulabilir, raflar topluca yönetilebilir ve A4 vektör QR raf etiketleri tek tıkla üretilebilir.
+## Kim ne görür?
 
-![FARABİ Toplu Raf Düzeni ve QR Etiketler](docs/assets/shelves-and-qr.png)
+### Teneffüste herkes: raf bulucu
 
-### Tema Motoru (`Kağıt` / `Gece` / `AMOLED`)
-Üç yüzeyin tamamı aynı katalog görünümünde WCAG AA kontrast kurallarını korur ve tarayıcıda boyama öncesi senkronize edilir.
+Giriş yapmak gerekmez. Kitabın hangi rafta olduğunu ve müsait olup olmadığını gösterir, kitabı **kimin aldığını
+göstermez**.
 
-![FARABİ Tema Motoru — Kağıt, Gece ve AMOLED karşılaştırması](docs/assets/theme-engine.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/locator-dark.png">
+    <img src="docs/assets/readme/locator-light.png" width="840" alt="Raf bulucuda “se” araması: dört kitabın kapağı, rafta ya da ödünçte olduğu ve raf kodu görünüyor">
+  </picture>
+</p>
 
-## Hızlı Kurulum ve Geliştirme
+### Kütüphane görevlisi: Dolaşım Masası
 
-### Okul Yerel Ağı Sunucusu (Pardus 23 / Debian 12)
-Düşük RAM tüketimli Docker Compose yığınını (`Nginx :8080`, dahili `PostgreSQL 16` ve `Fastify API`) tek komutla kurmak için:
+Ödünç verme ve geri alma tek ekrandadır. Barkod okuyucu yoksa okul numarası ve kitap numarası elle de yazılır.
 
-```bash
-bash scripts/ops/setup-pardus.sh
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/desk-dark.png">
+    <img src="docs/assets/readme/desk-light.png" width="840" alt="Dolaşım Masası: seçili öğrenci, kitap okutma alanı ve az önce yapılan ödünç ile iade işlemi">
+  </picture>
+</p>
 
-Ön koşullar, ilk okul yöneticisinin oluşturulması (`create-school-admin`), unutulan yönetici parolası (`reset-admin-password`), güvenlik duvarı kuralları, her gün kendiliğinden alınan ve 14 gün saklanan `pg_dump` yedekleri, geri yükleme (`restore-db.sh`) ve isteğe bağlı yerel ağ HTTPS/TLS (`--with-tls`) kurulumu için [docs/lan-deployment.md](docs/lan-deployment.md) belgesine bakın.
+<table>
+  <tr>
+    <th width="40%">Öğrenci</th>
+    <th width="60%">Kütüphaneci ve yönetici</th>
+  </tr>
+  <tr>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/phone-dark.png"><img src="docs/assets/readme/phone-light.png" width="250" alt="Öğrenci portalı: elindeki kitap, son teslim tarihi ve sırada beklediği kitap"></picture></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/reports-dark.png"><img src="docs/assets/readme/reports-light.png" width="400" alt="Raporlar: toplam eser, ödünçteki ve geciken kitap sayıları, aylık ödünç ve iade grafiği"></picture></td>
+  </tr>
+  <tr>
+    <td valign="top">Okul numarası ve kart koduyla girer; elindeki kitapları, son teslim gününü ve okuduklarını görür.</td>
+    <td valign="top">Kitap ve ödünç sayılarını, gecikenleri, dönem sonunda iade edilmemiş kitapları ve ayın okurlarını görür.</td>
+  </tr>
+</table>
 
-### Yerel Geliştirme Ortamı
-Gereksinimler: Node.js `>= 22`, `pnpm >= 9.15.0` ve Docker Compose (veya yerel PostgreSQL 16).
+<sub>Bütün ekranlar uygulamanın kendisindendir. Öğrenciler uydurma, kitaplar örnektir.</sub>
+
+<details>
+<summary><b>Diğer ekranlar</b></summary>
+
+<br>
+
+**Okuduklarım.** Öğrencinin okuyup iade ettiği kitaplar. Kapağı bulunmayan kitaba FARABİ kendisi kapak çizer.
+
+![Öğrenci portalında Okuduklarım sayfası](docs/assets/student-read-books.png)
+
+**Raflar.** Raflar topluca oluşturulur ve düzenlenir, her rafa QR etiketi basılır.
+
+![Birimler sayfasında raf listesi ve QR etiket düğmesi](docs/assets/shelves-and-qr.png)
+
+**Görünüm.** Kağıt, Gece ve AMOLED; her biri sekiz vurgu rengiyle.
+
+![Kağıt, Gece ve AMOLED görünümleri yan yana](docs/assets/theme-engine.png)
+
+</details>
+
+## Özellikler
+
+| Özellik | Ne yapar |
+|---|---|
+| **Hazır listeyle başlama** | Kitapları MEB'in ya da okulun kendi Excel listesinden, öğrencileri e-Okul listesinden alır. Aktarmadan önce ne olacağını gösterir. |
+| **Kart ve etiket** | Öğrenci kartı, kitap etiketi ve raf etiketini A4 sayfada PDF olarak hazırlar. |
+| **Rezervasyon** | Ödünçteki kitap için sıra tutar. Kitap dönünce sıradaki öğrenciye ayrılır. |
+| **Süre ve sınır** | Ödünç süresini, süre uzatmayı ve kişi başına kitap sayısını okul belirler. Öğretmenlerin ayrı sınırı vardır. |
+| **Raf düzeni** | Etiketler art arda okutularak kitaplar rafa yerleştirilir; bir raftaki bütün kitaplar tek seferde başka rafa geçirilir. |
+| **Sayım** | Raflar okutularak sayılır; eksik, yanlış rafta ya da kayıtsız kitaplar ayrı ayrı listelenir. |
+| **Hasar ve kayıp** | Hasarlı kitabın onarımı izlenir, kaybolan kitap öğrencinin üzerinden düşülür, bulunursa geri alınır. |
+| **Raporlar** | Gecikenler ve dönem sonu iade edilmemiş kitaplar Excel, Ayın Okurları belgesi PDF olarak alınır. |
+| **Görevli hesapları** | Yönetici, kütüphaneci ve görevli öğrenci yalnızca kendi işinin ekranlarını görür. |
+| **Kitap kapakları** | Eksik kapakları sunucu internette arar, bulamazsa kendisi çizer. |
+| **Yedek** | Sunucu her gün kendiliğinden yedek alır, 14 gün saklar. |
+
+**Bilmeniz gereken sınırlar:**
+
+- Yalnızca okul ağına bağlı cihazlarda açılır; öğrenci evden giremez.
+- Arayüz yalnızca Türkçedir. Telefon uygulaması yoktur, her şey tarayıcıda açılır.
+- Öğrenci portaldan süre uzatamaz ve rezervasyon yapamaz; ikisi de masada yapılır.
+- Barkodu telefon ya da tablet kamerasıyla okutmak için okul ağında HTTPS açılmalıdır (`--with-tls`). USB barkod
+  okuyucuda buna gerek yoktur.
+- Yedekler aynı bilgisayarda durur. Haftada bir USB belleğe kopyalayın.
+
+## Kurulum
+
+Kurulumu bir kez, tercihen okulun bilişim öğretmeni yapar. Sonrasında herkes yalnızca tarayıcı kullanır.
+
+**Gerekenler:** okul ağına bağlı, kütüphane açıkken açık duran bir bilgisayar (Pardus 23, Debian 12 ya da Windows),
+kurulum sırasında internet, bir yazıcı ve USB barkod okuyucu.
+
+### Pardus 23 ve Debian 12
+
+1. [Docker'ı kurun](docs/devir-kilavuzu.md#a-pardus-23--debian-12--linux) (kopyalanacak komutlar kılavuzdadır).
+2. FARABİ'yi indirip kurun:
+
+   ```bash
+   git clone https://github.com/order-afk/farabi.git
+   cd farabi
+   bash scripts/ops/setup-pardus.sh
+   ```
+
+3. Okulunuzu ve ilk yöneticiyi tanımlayın. Komut Türkçe sorular sorar:
+
+   ```bash
+   docker compose -f docker-compose.lan.yml --env-file .env.lan exec farabi-api ./node_modules/.bin/tsx src/cli/create-school-admin.ts
+   ```
+
+4. Tarayıcıda, kurulumun sonunda yazan adresi açın: `http://<SUNUCU_IP>:8080`
+
+İlk iş olarak ikinci bir yönetici hesabı ekleyin; biri okuldan ayrılırsa sistem sahipsiz kalmaz. Kitap ve öğrenci
+listelerini aktarma, kart basma ve günlük kullanım [Okul Devir ve İşletim Kılavuzu](docs/devir-kilavuzu.md)'nda adım adım
+anlatılır.
+
+### Windows
+
+Docker Desktop ve WSL2 (Ubuntu) ile çalışır. Komutlar aynıdır, ağ ayarı için birkaç ek adım vardır:
+[Windows kurulumu](docs/devir-kilavuzu.md#b-windows-docker-desktop--wsl2).
+
+### Güncelleme
+
+`git pull` ile yeni sürümü alıp kurulum komutunu tekrar çalıştırın. Betik önce yedek alır; güncelleme başarısız olursa
+eski sürüm yeniden açılır.
+
+## Sık sorulanlar
+
+**Ücretli mi?**<br>
+Hayır. Üyelik, reklam ya da ücretli sürüm yoktur.
+
+**İnternet gerekir mi?**<br>
+Kurulumda, güncellemede ve kitap kapağı aranırken gerekir. Ödünç, iade ve raf arama okul ağında internetsiz çalışır.
+
+**Öğrencinin hangi bilgileri tutulur?**<br>
+Adı, soyadı, okul numarası, sınıfı ve şubesi ile kütüphane işlemleri. İçinde T.C. kimlik numarası ya da telefon gibi başka
+bir sütun bulunan öğrenci listesi reddedilir.
+
+**Öğrenci kartını kaybederse ne olur?**<br>
+Kart iptal edilir ya da yenisi basılır. Eski kartın barkodu ve kodu o anda geçersiz olur.
+
+**Yönetici parolasını unutursa?**<br>
+Öbür yönetici sıfırlar. Hiçbir yönetici giremiyorsa parola sunucuda
+[tek komutla](docs/devir-kilavuzu.md#yönetici-cli-komutları-appsfarabi-apisrccli) yenilenir.
+
+**Önce örnek verilerle deneyebilir miyim?**<br>
+Evet, kurulum komutunun sonuna `--with-demo-seed` ekleyin. Gerçek okul verisinin gireceği sunucuda bunu kullanmayın.
+
+## Gizlilik ve güvenlik
+
+- Bütün kayıtlar okuldaki sunucuda durur. Kapak aranırken dışarıya yalnızca ISBN ya da kitabın adı ve yazarı gider.
+- Giriş istemeyen raf bulucu hiçbir kişisel bilgi göstermez. Okul yöneticisi dilerse onu tümüyle kapatır.
+- Öğrenci kart kodları ve parolalar okunabilir hâlde saklanmaz. Art arda yanlış girişte bekleme süresi başlar.
+- FARABİ yalnızca okul ağı için tasarlandı. Sunucuyu internete açmayın.
+
+<details>
+<summary><b>Teknik ayrıntılar</b></summary>
+
+<br>
+
+- Kart kodları tuzlu `scrypt`, parolalar Argon2id özetiyle saklanır. Yenileme çerezleri `HttpOnly`'dir ve her kullanımda
+  değişir.
+- Her okulun verisi `school_id` ile ayrılır; PostgreSQL kısıtları da bunu zorunlu kılar.
+- Geçmiş kaydı olan öğrenci ve nüsha silinmez, pasife alınır (`is_active = false` / `deleted_at`).
+- İçerik güvenlik ilkesi (CSP) yalnızca FARABİ'nin kendi dosyalarına izin verir. Günlüklerde kişisel veri bulunmaz.
+- Okul ağına yalnızca `8080` (HTTPS açıksa `8443`) açılır; veritabanı ve API dışarıdan erişilemez.
+
+</details>
+
+## Geliştirme
+
+Tek depoda modüler monolit: ek mikroservis, Redis ya da Kafka yoktur. Sunucu yığını toplam yaklaşık 1,3 GB bellekle
+sınırlıdır.
+
+| Dizin | İçerik |
+|---|---|
+| `apps/farabi-api` | Fastify, TypeScript, Drizzle ORM, PostgreSQL 16, Zod; PDF ve Excel üretimi |
+| `apps/farabi-web` | React, Vite, Tailwind CSS; dış yazı tipi, CDN ve sürekli animasyon yok |
+| `packages/farabi-shared` | Ortak şemalar, barkod ve ISBN kuralları |
+| `database` | Sıralı SQL geçişleri ve sentetik örnek veri |
+| `scripts/ops` | Kurulum, yedek, geri yükleme ve HTTPS betikleri |
+
+Node.js 22 veya üzeri, pnpm 9.15 veya üzeri ve Docker Compose gerekir:
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm db:up
-pnpm run skills:check
 pnpm lint && pnpm typecheck
 pnpm --filter @farabi/shared test
-pnpm --filter @farabi/web build
 ```
 
-API ve web geliştirme sunucularını ayrı uçbirimlerde başlatın:
+API ve web sunucusunu ayrı uçbirimlerde başlatın: `pnpm dev:api` ve `pnpm dev:web`.
 
-```bash
-pnpm dev:api
-pnpm dev:web
-```
-
-### README Ekran Görüntülerini Yeniden Üretme
-`docs/assets/` altındaki tüm ekran görüntüleri ve `1280×640` GitHub sosyal önizleme görseli (`docs/assets/social-preview.png`) sentetik verilerle tek komutla yeniden üretilebilir:
+Bu sayfadaki resimler uygulamanın kendisinden, yalnızca sentetik veriyle üretilir. Arayüz değişince yenilemek için:
 
 ```bash
 pnpm db:up
 pnpm run screenshots:readme
 ```
 
-## Teknoloji Yığını ve Depo Yapısı
+**Belgeler**
 
-Harici mikroservis, Redis veya Kafka gerektirmeyen modüler monolit yapı:
+- [Okul Devir ve İşletim Kılavuzu](docs/devir-kilavuzu.md): kütüphaneci ve bilişim öğretmeni için
+- [Okul ağı kurulumu](docs/lan-deployment.md): sunucu, yedek ve HTTPS ayrıntıları (İngilizce)
+- [Sürüm notları](CHANGELOG.md) (İngilizce)
+- [AGENTS.md](AGENTS.md): mimari kurallar ve katkı ilkeleri (İngilizce)
 
-| Paket / Dizin | Sorumluluk |
-| --- | --- |
-| `apps/farabi-api` | Fastify 5, TypeScript, Drizzle ORM, PostgreSQL 16, Zod, çevrimdışı PDF/Excel üretimi (`pdf-lib`, `bwip-js`, `read-excel-file`, `write-excel-file`) |
-| `apps/farabi-web` | React 19, Vite 8, Tailwind CSS 4, çevrimdışı Code 128B / ISO 18004 QR istemci/sunucu desteği ve `@zxing/library` kamera tarama yedeği |
-| `packages/farabi-shared` | Paylaşılan alan sabitleri, Zod şemaları, barkod ve ISBN ayrıştırıcıları |
-| `database/` | Sıralı PostgreSQL 16 SQL geçişleri (`0000`–`0014`) ve sentetik pilot başlangıç verisi |
-| `scripts/ops/` | Pardus kurulum, geçiş, 14 günlük yedekleme, geri yükleme, LAN TLS ve duman testi betikleri |
+## Yasal uyarı ve lisans
 
-## Belgeler ve Lisans
+FARABİ bağımsız bir projedir, Millî Eğitim Bakanlığı'nın resmî yazılımı değildir. Öğrenci verilerini KVKK'ya uygun işlemek,
+sistemi kuran ve kullanan kurumun sorumluluğundadır.
 
-- [Sürüm Notları (`v2.4.0`)](CHANGELOG.md)
-- [Okul Devir ve İşletim Kılavuzu (Kütüphaneci ve BTR)](docs/devir-kilavuzu.md)
-- [Okul Yerel Ağı Kurulum ve Yedekleme Kılavuzu (Pardus 23 / Debian 12)](docs/lan-deployment.md)
-- [Mühendislik ve Ajan Anayasası](AGENTS.md)
-- [Lisans — GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)
+[GNU Affero Genel Kamu Lisansı v3](LICENSE) ile dağıtılır: kullanabilir, değiştirebilir ve paylaşabilirsiniz. Değiştirdiğiniz
+sürümü başkalarının kullanımına açarsanız kaynak kodunu da onlara sunmanız gerekir. Hiçbir garanti verilmez.
