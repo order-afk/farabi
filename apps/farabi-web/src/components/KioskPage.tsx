@@ -6,6 +6,7 @@ import {
   type KioskSearchResponse,
   type KioskShelfResponse,
 } from "@farabi/shared";
+import { formatCalendarDateTr } from "../lib/date-format";
 import {
   fetchKioskOverview,
   fetchKioskShelf,
@@ -42,6 +43,7 @@ export function KioskPage({
 
   const [queryInput, setQueryInput] = useState("");
   const [activeQuery, setActiveQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedShelf, setSelectedShelf] = useState<string>(
     initialShelf ? initialShelf.trim().toUpperCase() : "",
   );
@@ -86,7 +88,7 @@ export function KioskPage({
 
   useEffect(() => {
     if (!overview) return;
-    // An answer that arrives after another shelf, query, or page was chosen is dropped.
+    // An answer that arrives after another shelf, category, query, or page was chosen is dropped.
     const controller = new AbortController();
     const requestId = ++latestSearchRef.current;
     const isLatest = () =>
@@ -99,7 +101,10 @@ export function KioskPage({
             data: await fetchKioskShelf(
               schoolCode,
               selectedShelf,
-              { q: activeQuery },
+              {
+                q: activeQuery,
+                category: selectedCategory || undefined,
+              },
               { signal: controller.signal },
             ),
           }
@@ -107,7 +112,12 @@ export function KioskPage({
             kind: "titles",
             data: await searchKioskMaterials(
               schoolCode,
-              { q: activeQuery, page, limit: KIOSK_PAGE_SIZE },
+              {
+                q: activeQuery,
+                category: selectedCategory || undefined,
+                page,
+                limit: KIOSK_PAGE_SIZE,
+              },
               { signal: controller.signal },
             ),
           };
@@ -141,7 +151,7 @@ export function KioskPage({
     return () => {
       controller.abort();
     };
-  }, [overview, schoolCode, activeQuery, selectedShelf, page]);
+  }, [overview, schoolCode, activeQuery, selectedCategory, selectedShelf, page]);
 
   useEffect(() => {
     if (overview && inputRef.current) {
@@ -155,6 +165,7 @@ export function KioskPage({
     const qrShelf = parseShelfQrPayload(trimmed);
     setPage(1);
     if (qrShelf) {
+      setSelectedCategory("");
       setSelectedShelf(qrShelf.shelfCode);
       setQueryInput("");
       setActiveQuery("");
@@ -166,10 +177,17 @@ export function KioskPage({
   const handleClear = () => {
     setQueryInput("");
     setActiveQuery("");
+    setSelectedCategory("");
     setSelectedShelf("");
     setPage(1);
     inputRef.current?.focus();
   };
+
+  const visibleShelves = overview
+    ? selectedCategory
+      ? overview.shelves.filter((s) => s.category === selectedCategory)
+      : overview.shelves
+    : [];
 
   return (
     <div
@@ -305,8 +323,57 @@ export function KioskPage({
                 </div>
               </div>
 
+              {/* Category Browsing Bar (hidden if school has no configured shelf categories) */}
+              {overview && overview.categories.length > 0 && (
+                <div
+                  role="group"
+                  aria-label="Bölüm / Kategori filtresi"
+                  data-testid="kiosk-category-bar"
+                  className="flex flex-wrap items-center gap-1.5 pt-1"
+                >
+                  <span
+                    className="text-xs font-semibold mr-1"
+                    style={{ color: "var(--farabi-text-muted)" }}
+                  >
+                    Bölümler:
+                  </span>
+                  <button
+                    type="button"
+                    aria-pressed={selectedCategory === ""}
+                    onClick={() => {
+                      setSelectedCategory("");
+                      setSelectedShelf("");
+                      setPage(1);
+                    }}
+                    data-testid="kiosk-category-chip-all"
+                    className={`${selectedCategory === "" ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-3 py-1.5 min-h-[34px] text-xs font-bold cursor-pointer tabular-nums`}
+                  >
+                    Tümü
+                  </button>
+                  {overview.categories.map((cat) => {
+                    const active = selectedCategory === cat.category;
+                    return (
+                      <button
+                        key={cat.category}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedCategory(cat.category);
+                          setSelectedShelf("");
+                          setPage(1);
+                        }}
+                        data-testid={`kiosk-category-chip-${cat.category}`}
+                        className={`${active ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-3 py-1.5 min-h-[34px] text-xs font-bold cursor-pointer tabular-nums`}
+                      >
+                        {`${cat.category} (${cat.bookCount})`}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Shelf Quick-Filter Chips */}
-              {overview && overview.shelves.length > 0 && (
+              {overview && visibleShelves.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span
                     className="text-xs font-semibold mr-1"
@@ -316,6 +383,7 @@ export function KioskPage({
                   </span>
                   <button
                     type="button"
+                    aria-pressed={selectedShelf === ""}
                     onClick={() => {
                       setSelectedShelf("");
                       setPage(1);
@@ -323,14 +391,17 @@ export function KioskPage({
                     data-testid="kiosk-shelf-chip-all"
                     className={`${selectedShelf === "" ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-3 py-1 text-xs font-bold cursor-pointer tabular-nums`}
                   >
-                    Tümü ({overview.totalActiveMaterials})
+                    {selectedCategory
+                      ? `${selectedCategory} Rafları`
+                      : `Tümü (${overview.totalActiveMaterials})`}
                   </button>
-                  {overview.shelves.map((shelf) => {
+                  {visibleShelves.map((shelf) => {
                     const active = selectedShelf === shelf.code;
                     return (
                       <button
                         key={shelf.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => {
                           setSelectedShelf(shelf.code);
                           setPage(1);
@@ -370,9 +441,9 @@ export function KioskPage({
                 {searching
                   ? "Kitaplar aranıyor..."
                   : results?.kind === "shelf"
-                    ? `${results.data.shelfCode} rafı · ${results.data.available.total} kitap rafta, ${results.data.onLoan.total} kitap ödünçte`
+                    ? `${results.data.shelfCode} rafı${results.data.shelfCategory ? ` · ${results.data.shelfCategory}` : ""} · ${results.data.available.total} kitap rafta, ${results.data.onLoan.total} kitap ödünçte`
                     : results
-                      ? `Toplam ${results.data.total} eser`
+                      ? `${selectedCategory ? `${selectedCategory} · ` : ""}Toplam ${results.data.total} eser`
                       : ""}
               </span>
             </div>
@@ -391,13 +462,18 @@ export function KioskPage({
                 style={{ color: "var(--farabi-text-muted)" }}
               >
                 Aramanızla eşleşen kitap bulunamadı. Farklı bir sözcük deneyin
-                veya raf filtresini temizleyin.
+                veya bölüm / raf filtresini temizleyin.
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {results.data.items.map((item) => {
                   const primaryShelf = item.shelves[0] ?? null;
                   const isAvailable = item.availableCopies > 0;
+                  const shelfCategory = primaryShelf?.category ?? null;
+                  const shelfSubtitle =
+                    primaryShelf?.label && primaryShelf.label !== shelfCategory
+                      ? primaryShelf.label
+                      : null;
                   return (
                     <article
                       key={item.materialId}
@@ -435,6 +511,7 @@ export function KioskPage({
                               {MATERIAL_TYPE_LABELS_TR[item.materialType]}
                             </span>
                             <span
+                              data-testid="kiosk-availability-badge"
                               className="rounded px-2 py-0.5 text-[11px] font-bold tabular-nums"
                               style={
                                 isAvailable
@@ -449,9 +526,11 @@ export function KioskPage({
                               }
                             >
                               {isAvailable
-                                ? `Rafta: ${item.availableCopies}/${item.totalCopies}`
+                                ? `Mevcut (${item.availableCopies}/${item.totalCopies})`
                                 : item.totalCopies > 0
-                                  ? "Ödünçte"
+                                  ? item.nextDueDate
+                                    ? `Ödünçte · Dönüş: ${formatCalendarDateTr(item.nextDueDate)}`
+                                    : "Ödünçte"
                                   : "Nüsha Yok"}
                             </span>
                           </div>
@@ -476,16 +555,18 @@ export function KioskPage({
                               </span>
                               <div className="min-w-0">
                                 <div className="text-xs font-semibold truncate">
-                                  {primaryShelf.unitName}
+                                  {shelfCategory ?? primaryShelf.unitName}
                                 </div>
-                                {primaryShelf.label && (
-                                  <div
-                                    className="text-[11px] truncate"
-                                    style={{ color: "var(--farabi-text-muted)" }}
-                                  >
-                                    {primaryShelf.label}
-                                  </div>
-                                )}
+                                <div
+                                  className="text-[11px] truncate"
+                                  style={{ color: "var(--farabi-text-muted)" }}
+                                >
+                                  {shelfCategory
+                                    ? [primaryShelf.unitName, shelfSubtitle]
+                                        .filter(Boolean)
+                                        .join(" · ")
+                                    : shelfSubtitle}
+                                </div>
                               </div>
                             </div>
                           ) : (

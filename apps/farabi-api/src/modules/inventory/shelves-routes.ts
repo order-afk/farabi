@@ -64,6 +64,8 @@ async function listShelvesWithCounts(
       libraryUnitName: libraryUnits.name,
       code: shelfLocations.code,
       label: shelfLocations.label,
+      category: shelfLocations.category,
+      deweyRange: shelfLocations.deweyRange,
       sortOrder: shelfLocations.sortOrder,
       isActive: shelfLocations.isActive,
       copyCount: sql<number>`count(${copies.id}) filter (where ${copies.deletedAt} is null)::int`,
@@ -98,6 +100,8 @@ async function listShelvesWithCounts(
     libraryUnitName: row.libraryUnitName,
     code: row.code,
     label: row.label ?? null,
+    category: row.category ?? null,
+    deweyRange: row.deweyRange ?? null,
     sortOrder: row.sortOrder,
     isActive: row.isActive,
     copyCount: Number(row.copyCount ?? 0),
@@ -134,6 +138,100 @@ function buildShelfQrPayload(
   return `FARABI-SHELF:${schoolCode}:${shelfCode}`;
 }
 
+interface MeasurablePdfFont {
+  widthOfTextAtSize(text: string, size: number): number;
+}
+
+/**
+ * Truncates text to fit strictly within `maxWidth` points using actual glyph widths
+ * (safe for Turkish UTF-8 characters like Ş, Ğ, İ, Ü, Ö, Ç).
+ */
+function fitTextToWidth(
+  font: MeasurablePdfFont,
+  raw: string,
+  size: number,
+  maxWidth: number,
+): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length === 0) return "";
+  if (font.widthOfTextAtSize(clean, size) <= maxWidth) {
+    return clean;
+  }
+  const ellipsis = "…";
+  const chars = [...clean];
+  let lo = 0;
+  let hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = `${chars.slice(0, mid).join("").trimEnd()}${ellipsis}`;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (lo <= 0) return ellipsis;
+  return `${chars.slice(0, lo).join("").trimEnd()}${ellipsis}`;
+}
+
+/**
+ * Wraps text across at most `maxLines` lines, each strictly <= `maxWidth` points.
+ * Overlong final line is truncated cleanly with an ellipsis.
+ */
+function wrapTextToWidth(
+  font: MeasurablePdfFont,
+  raw: string,
+  size: number,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length === 0 || maxLines <= 0) return [];
+  if (font.widthOfTextAtSize(clean, size) <= maxWidth) {
+    return [clean];
+  }
+
+  const words = clean.split(" ");
+  const lines: string[] = [];
+  let current = "";
+
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    const candidate = current.length === 0 ? word : `${current} ${word}`;
+
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+
+    if (lines.length === maxLines - 1) {
+      const remaining =
+        current.length === 0
+          ? words.slice(i).join(" ")
+          : `${current} ${words.slice(i).join(" ")}`;
+      lines.push(fitTextToWidth(font, remaining, size, maxWidth));
+      return lines;
+    }
+
+    if (current.length > 0) {
+      lines.push(current);
+      current =
+        font.widthOfTextAtSize(word, size) <= maxWidth
+          ? word
+          : fitTextToWidth(font, word, size, maxWidth);
+    } else {
+      lines.push(fitTextToWidth(font, word, size, maxWidth));
+      current = "";
+    }
+  }
+
+  if (current.length > 0 && lines.length < maxLines) {
+    lines.push(fitTextToWidth(font, current, size, maxWidth));
+  }
+
+  return lines;
+}
+
 async function generateShelfStickersPdfBuffer(opts: {
   schoolName: string;
   schoolCode: string;
@@ -149,7 +247,7 @@ async function generateShelfStickersPdfBuffer(opts: {
   const fontRegular = await pdfDoc.embedFont(regular, { subset: true });
   const fontBold = await pdfDoc.embedFont(bold, { subset: true });
 
-  // A4 3x5 grid = 15 stickers per page (~63 x 55 mm)
+  // A4 3x5 grid = 15 stickers per page (~63 x 54 mm)
   const cols = 3;
   const rows = 5;
   const perPage = cols * rows;
@@ -230,50 +328,138 @@ async function generateShelfStickersPdfBuffer(opts: {
         }
       }
 
-      // Left column: school header, giant bold shelf code, unit & section label
+      // Left column: school header, bold shelf code, optional category/Dewey range, unit & label
       const textX = x + pad;
       const textMaxW = cellW - qrBoxSize - pad * 2.6;
 
-      const schoolLabel = truncateText(opts.schoolName, 22);
+      const schoolLabel = fitTextToWidth(fontRegular, opts.schoolName, 6.2, textMaxW);
       page.drawText(schoolLabel, {
         x: textX,
         y: y + cellH - pad - 8,
-        size: 6.5,
+        size: 6.2,
         font: fontRegular,
         color: mutedColor,
-        maxWidth: textMaxW,
       });
 
-      const codeFontSize = shelf.code.length <= 3 ? 28 : shelf.code.length <= 6 ? 20 : 14;
-      page.drawText(shelf.code, {
-        x: textX,
-        y: y + cellH / 2 - codeFontSize * 0.25,
-        size: codeFontSize,
-        font: fontBold,
-        color: darkColor,
-        maxWidth: textMaxW,
-      });
+      const hasClassification = Boolean(shelf.category || shelf.deweyRange);
 
-      const unitLine = truncateText(shelf.libraryUnitName, 20);
-      page.drawText(unitLine, {
-        x: textX,
-        y: y + pad + 12,
-        size: 7,
-        font: fontBold,
-        color: mutedColor,
-        maxWidth: textMaxW,
-      });
+      let codeFontSize =
+        shelf.code.length <= 3 ? 28 : shelf.code.length <= 6 ? 20 : 14;
+      while (
+        codeFontSize > 10 &&
+        fontBold.widthOfTextAtSize(shelf.code, codeFontSize) > textMaxW
+      ) {
+        codeFontSize -= 1;
+      }
 
-      if (shelf.label) {
-        const sectionLine = truncateText(shelf.label, 22);
-        page.drawText(sectionLine, {
+      if (!hasClassification) {
+        // Preserve existing clean layout for shelves without category/deweyRange
+        page.drawText(fitTextToWidth(fontBold, shelf.code, codeFontSize, textMaxW), {
           x: textX,
-          y: y + pad + 2,
-          size: 7,
-          font: fontRegular,
+          y: y + cellH / 2 - codeFontSize * 0.25,
+          size: codeFontSize,
+          font: fontBold,
           color: darkColor,
-          maxWidth: textMaxW,
         });
+
+        const unitLine = fitTextToWidth(
+          fontBold,
+          truncateText(shelf.libraryUnitName, 20),
+          7,
+          textMaxW,
+        );
+        page.drawText(unitLine, {
+          x: textX,
+          y: y + pad + 12,
+          size: 7,
+          font: fontBold,
+          color: mutedColor,
+        });
+
+        if (shelf.label) {
+          const sectionLine = fitTextToWidth(
+            fontRegular,
+            truncateText(shelf.label, 22),
+            7,
+            textMaxW,
+          );
+          page.drawText(sectionLine, {
+            x: textX,
+            y: y + pad + 2,
+            size: 7,
+            font: fontRegular,
+            color: darkColor,
+          });
+        }
+      } else {
+        // Classified shelf layout: shelf code raised slightly; category (up to 2 wrapped lines),
+        // Dewey range, optional distinct label, and unit name cleanly bounded within left column.
+        const codeY = y + cellH * 0.64 - codeFontSize * 0.25;
+        page.drawText(fitTextToWidth(fontBold, shelf.code, codeFontSize, textMaxW), {
+          x: textX,
+          y: codeY,
+          size: codeFontSize,
+          font: fontBold,
+          color: darkColor,
+        });
+
+        let cursorY = y + pad + 1.5;
+        const unitLine = fitTextToWidth(
+          fontRegular,
+          shelf.libraryUnitName,
+          6.2,
+          textMaxW,
+        );
+        page.drawText(unitLine, {
+          x: textX,
+          y: cursorY,
+          size: 6.2,
+          font: fontRegular,
+          color: mutedColor,
+        });
+        cursorY += 8.5;
+
+        const distinctLabel =
+          shelf.label && shelf.label !== shelf.category ? shelf.label : null;
+        if (distinctLabel) {
+          page.drawText(fitTextToWidth(fontRegular, distinctLabel, 6.2, textMaxW), {
+            x: textX,
+            y: cursorY,
+            size: 6.2,
+            font: fontRegular,
+            color: mutedColor,
+          });
+          cursorY += 8.5;
+        }
+
+        if (shelf.deweyRange) {
+          page.drawText(
+            fitTextToWidth(fontBold, `DOS: ${shelf.deweyRange}`, 6.5, textMaxW),
+            {
+              x: textX,
+              y: cursorY,
+              size: 6.5,
+              font: fontBold,
+              color: mutedColor,
+            },
+          );
+          cursorY += 9.5;
+        }
+
+        if (shelf.category) {
+          const catLines = wrapTextToWidth(fontBold, shelf.category, 7, textMaxW, 2);
+          // Render bottom-to-top so line 0 sits above line 1 cleanly without colliding with codeY
+          for (let li = catLines.length - 1; li >= 0; li -= 1) {
+            page.drawText(catLines[li]!, {
+              x: textX,
+              y: cursorY,
+              size: 7,
+              font: fontBold,
+              color: darkColor,
+            });
+            cursorY += 8.8;
+          }
+        }
       }
     }
   }
@@ -378,6 +564,8 @@ export async function registerShelfRoutes(
               libraryUnitId: body.libraryUnitId,
               code: body.code,
               label: body.label && body.label.length > 0 ? body.label : null,
+              category: body.category ?? null,
+              deweyRange: body.deweyRange ?? null,
               sortOrder: body.sortOrder ?? 0,
               isActive: true,
             })
@@ -400,6 +588,10 @@ export async function registerShelfRoutes(
             metadataJson: {
               libraryUnitId: inserted.libraryUnitId,
               code: inserted.code,
+              ...(inserted.category ? { category: inserted.category } : {}),
+              ...(inserted.deweyRange
+                ? { deweyRange: inserted.deweyRange }
+                : {}),
             },
           });
 
@@ -409,6 +601,8 @@ export async function registerShelfRoutes(
             libraryUnitName: unit.name,
             code: inserted.code,
             label: inserted.label ?? null,
+            category: inserted.category ?? null,
+            deweyRange: inserted.deweyRange ?? null,
             sortOrder: inserted.sortOrder,
             isActive: inserted.isActive,
             copyCount: 0,
@@ -468,6 +662,8 @@ export async function registerShelfRoutes(
           libraryUnitId: string;
           code: string;
           label: string | null;
+          category: string | null;
+          deweyRange: string | null;
           sortOrder: number;
           isActive: boolean;
         }> = [];
@@ -485,6 +681,8 @@ export async function registerShelfRoutes(
                 body.labelPrefix && body.labelPrefix.length > 0
                   ? `${body.labelPrefix} ${code}`
                   : null,
+              category: body.category ?? null,
+              deweyRange: body.deweyRange ?? null,
               sortOrder,
               isActive: true,
             });
@@ -517,6 +715,8 @@ export async function registerShelfRoutes(
             range: `${body.startRow}${body.startCol}-${body.endRow}${body.endCol}`,
             createdCount,
             skippedCount,
+            ...(body.category ? { category: body.category } : {}),
+            ...(body.deweyRange ? { deweyRange: body.deweyRange } : {}),
           },
         });
 
@@ -600,6 +800,10 @@ export async function registerShelfRoutes(
               ...(body.code !== undefined ? { code: body.code } : {}),
               ...(body.label !== undefined
                 ? { label: body.label && body.label.length > 0 ? body.label : null }
+                : {}),
+              ...(body.category !== undefined ? { category: body.category } : {}),
+              ...(body.deweyRange !== undefined
+                ? { deweyRange: body.deweyRange }
                 : {}),
               ...(body.sortOrder !== undefined
                 ? { sortOrder: body.sortOrder }

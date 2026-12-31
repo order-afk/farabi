@@ -64,6 +64,7 @@ export async function placeCopyOnShelf(
         shelfId: copies.shelfLocationId,
         loanStatus: copies.loanStatus,
         materialTitle: catalogRecords.title,
+        deweyCode: catalogRecords.deweyCode,
       })
       .from(copies)
       .innerJoin(
@@ -134,6 +135,7 @@ export async function placeCopyOnShelf(
       copyId: copy.id,
       assetNumber,
       materialTitle: copy.materialTitle,
+      ...(copy.deweyCode ? { deweyCode: copy.deweyCode } : {}),
       loanStatus: copy.loanStatus,
       alreadyThere,
       previousShelfCode,

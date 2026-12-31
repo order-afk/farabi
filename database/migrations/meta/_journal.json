@@ -120,6 +120,13 @@
       "when": 1798496190442,
       "tag": "0016_damage_reports_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798715281573,
+      "tag": "0017_shelf_categories_and_dewey",
+      "breakpoints": true
     }
   ]
 }

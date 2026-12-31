@@ -2,6 +2,7 @@ import {
   MAX_TEACHER_LOANS_LIMIT,
   MEB_DEFAULT_SETTINGS,
   containsPersonalNumber,
+  rankShelvesForDewey,
   type CancelReservationResponse,
   type CheckoutRequestParsed,
   type CheckoutResponse,
@@ -1684,12 +1685,15 @@ export async function returnCopy(
         : null;
 
     let shelfLocation: ReturnResponse["copy"]["shelfLocation"] = null;
+    let suggestedShelf: ReturnResponse["copy"]["suggestedShelf"] = null;
     if (copy.shelfLocationId) {
       const [shelfRow] = await tx
         .select({
           id: shelfLocations.id,
           code: shelfLocations.code,
           label: shelfLocations.label,
+          category: shelfLocations.category,
+          deweyRange: shelfLocations.deweyRange,
           unitName: libraryUnits.name,
         })
         .from(shelfLocations)
@@ -1712,8 +1716,62 @@ export async function returnCopy(
           id: shelfRow.id,
           code: shelfRow.code,
           label: shelfRow.label ?? null,
+          category: shelfRow.category ?? null,
+          deweyRange: shelfRow.deweyRange ?? null,
           unitName: shelfRow.unitName,
         };
+      }
+    } else if (material?.catalogRecordId) {
+      const [catRow] = await tx
+        .select({ deweyCode: catalogRecords.deweyCode })
+        .from(catalogRecords)
+        .where(eq(catalogRecords.id, material.catalogRecordId))
+        .limit(1);
+      if (catRow?.deweyCode) {
+        const activeShelves = await tx
+          .select({
+            id: shelfLocations.id,
+            code: shelfLocations.code,
+            label: shelfLocations.label,
+            category: shelfLocations.category,
+            deweyRange: shelfLocations.deweyRange,
+            isActive: shelfLocations.isActive,
+            libraryUnitId: shelfLocations.libraryUnitId,
+            unitName: libraryUnits.name,
+          })
+          .from(shelfLocations)
+          .innerJoin(
+            libraryUnits,
+            and(
+              eq(libraryUnits.id, shelfLocations.libraryUnitId),
+              eq(libraryUnits.schoolId, shelfLocations.schoolId),
+              eq(libraryUnits.isActive, true),
+            ),
+          )
+          .where(
+            and(
+              eq(shelfLocations.schoolId, actor.schoolId),
+              eq(shelfLocations.isActive, true),
+              isNotNull(shelfLocations.deweyRange),
+            ),
+          );
+        const unitMatches = rankShelvesForDewey(
+          catRow.deweyCode,
+          activeShelves.filter((s) => s.libraryUnitId === copy.unitId),
+        );
+        const best =
+          unitMatches[0]?.shelf ??
+          rankShelvesForDewey(catRow.deweyCode, activeShelves)[0]?.shelf;
+        if (best) {
+          suggestedShelf = {
+            id: best.id,
+            code: best.code,
+            label: best.label ?? null,
+            category: best.category ?? null,
+            deweyRange: best.deweyRange ?? null,
+            unitName: best.unitName,
+          };
+        }
       }
     }
 
@@ -1727,6 +1785,7 @@ export async function returnCopy(
         loanStatus: nextLoanStatus,
         condition: effectiveCondition,
         shelfLocation,
+        suggestedShelf,
         updatedAt: now.toISOString(),
       },
       promotedReservation,

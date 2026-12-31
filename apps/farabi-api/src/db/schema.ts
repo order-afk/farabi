@@ -289,6 +289,8 @@ export const shelfLocations = pgTable(
     libraryUnitId: uuid("library_unit_id").notNull(),
     code: varchar("code", { length: 24 }).notNull(),
     label: varchar("label", { length: 120 }),
+    category: varchar("category", { length: 80 }),
+    deweyRange: varchar("dewey_range", { length: 120 }),
     sortOrder: integer("sort_order").notNull().default(0),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -315,6 +317,9 @@ export const shelfLocations = pgTable(
       t.isActive,
       t.sortOrder,
     ),
+    index("shelf_locations_school_active_category_idx")
+      .on(t.schoolId, t.isActive, t.category)
+      .where(sql`${t.category} IS NOT NULL`),
   ],
 );
 

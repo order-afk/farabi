@@ -172,6 +172,7 @@ export async function getShelfSummariesByMaterialIds(
       schoolMaterialId: copies.schoolMaterialId,
       code: shelfLocations.code,
       label: shelfLocations.label,
+      category: shelfLocations.category,
       unitName: libraryUnits.name,
       sortOrder: shelfLocations.sortOrder,
       totalCount: sql<number>`count(*)::int`,
@@ -203,6 +204,7 @@ export async function getShelfSummariesByMaterialIds(
       copies.schoolMaterialId,
       shelfLocations.code,
       shelfLocations.label,
+      shelfLocations.category,
       libraryUnits.name,
       shelfLocations.sortOrder,
     )
@@ -213,6 +215,7 @@ export async function getShelfSummariesByMaterialIds(
     existing.push({
       code: row.code,
       label: row.label ?? null,
+      ...(row.category ? { category: row.category } : {}),
       unitName: row.unitName,
       availableCount: Number(row.availableCount ?? 0),
       totalCount: Number(row.totalCount ?? 0),
@@ -277,6 +280,8 @@ export interface CopyJoinedRow {
   shelfLocationId: string | null;
   shelfCode: string | null;
   shelfLabel: string | null;
+  shelfCategory?: string | null;
+  shelfDeweyRange?: string | null;
   shelfUnitName: string | null;
   assetNumber: string;
   loanStatus: CopyDetailDto["loanStatus"];
@@ -306,6 +311,8 @@ export function mapCopyDetailDto(row: CopyJoinedRow): CopyDetailDto {
             id: row.shelfLocationId,
             code: row.shelfCode,
             label: row.shelfLabel ?? null,
+            category: row.shelfCategory ?? null,
+            deweyRange: row.shelfDeweyRange ?? null,
             unitName: row.shelfUnitName ?? row.unitName,
           }
         : null,
@@ -333,6 +340,8 @@ export const COPY_DETAIL_SELECT_FIELDS = {
   shelfLocationId: copies.shelfLocationId,
   shelfCode: shelfLocations.code,
   shelfLabel: shelfLocations.label,
+  shelfCategory: shelfLocations.category,
+  shelfDeweyRange: shelfLocations.deweyRange,
   shelfUnitName: libraryUnits.name,
   assetNumber: copies.assetNumber,
   loanStatus: copies.loanStatus,

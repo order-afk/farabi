@@ -2,6 +2,11 @@ import { z } from "zod";
 import { readCopyLabel } from "./barcode";
 import { COPY_LOAN_STATUSES, MATERIAL_TYPES } from "./constants";
 import { materialCoverResponseSchema } from "./cover-schemas";
+import {
+  SHELF_CATEGORY_MAX_LENGTH,
+  SHELF_DEWEY_RANGE_MAX_LENGTH,
+  validateAndNormalizeDeweyRange,
+} from "./dewey-dos20";
 
 export const SHELF_CODE_MAX_LENGTH = 24;
 export const SHELF_BATCH_MAX_COUNT = 120;
@@ -25,10 +30,47 @@ export const shelfCodeSchema = z
     message: "Raf kodu yalnızca büyük harf, rakam ve tire (-) içerebilir (ör. A1, B4, TARIH-1).",
   });
 
+const optionalShelfCategorySchema = z
+  .string({ error: "Raf kategorisi metin olmalıdır." })
+  .trim()
+  .max(
+    SHELF_CATEGORY_MAX_LENGTH,
+    `Raf kategorisi en fazla ${SHELF_CATEGORY_MAX_LENGTH} karakter olabilir.`,
+  )
+  .nullable()
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null || val.length === 0) return null;
+    return val;
+  });
+
+const optionalShelfDeweyRangeSchema = z
+  .string({ error: "Dewey aralığı metin olmalıdır." })
+  .trim()
+  .max(
+    SHELF_DEWEY_RANGE_MAX_LENGTH,
+    `Dewey aralığı en fazla ${SHELF_DEWEY_RANGE_MAX_LENGTH} karakter olabilir.`,
+  )
+  .nullable()
+  .optional()
+  .transform((val, ctx) => {
+    if (val === undefined) return undefined;
+    if (val === null || val.length === 0) return null;
+    const parsed = validateAndNormalizeDeweyRange(val);
+    if (!parsed.ok) {
+      ctx.addIssue({ code: "custom", message: parsed.message });
+      return z.NEVER;
+    }
+    return parsed.normalized;
+  });
+
 export const copyShelfLocationRefSchema = z.object({
   id: z.string().uuid(),
   code: z.string(),
   label: z.string().nullable(),
+  category: z.string().nullable().optional(),
+  deweyRange: z.string().nullable().optional(),
   unitName: z.string(),
 });
 
@@ -37,6 +79,7 @@ export type CopyShelfLocationRef = z.infer<typeof copyShelfLocationRefSchema>;
 export const materialShelfSummaryItemSchema = z.object({
   code: z.string(),
   label: z.string().nullable(),
+  category: z.string().nullable().optional(),
   unitName: z.string(),
   availableCount: z.number().int().min(0),
   totalCount: z.number().int().min(0),
@@ -52,6 +95,8 @@ export const shelfLocationDtoSchema = z.object({
   libraryUnitName: z.string(),
   code: z.string(),
   label: z.string().nullable(),
+  category: z.string().nullable().default(null),
+  deweyRange: z.string().nullable().default(null),
   sortOrder: z.number().int(),
   isActive: z.boolean(),
   copyCount: z.number().int().min(0),
@@ -80,6 +125,8 @@ export const createShelfLocationInputSchema = z.object({
     .max(120, "Raf etiketi en fazla 120 karakter olabilir.")
     .nullable()
     .optional(),
+  category: optionalShelfCategorySchema,
+  deweyRange: optionalShelfDeweyRangeSchema,
   sortOrder: z.number().int().min(0).max(100_000).optional(),
 });
 
@@ -99,6 +146,8 @@ export const updateShelfLocationInputSchema = z
       .max(120, "Raf etiketi en fazla 120 karakter olabilir.")
       .nullable()
       .optional(),
+    category: optionalShelfCategorySchema,
+    deweyRange: optionalShelfDeweyRangeSchema,
     sortOrder: z.number().int().min(0).max(100_000).optional(),
     isActive: z.boolean().optional(),
   })
@@ -138,6 +187,8 @@ const shelfBulkChangesSchema = z
       .max(120, "Raf etiketi en fazla 120 karakter olabilir.")
       .nullable()
       .optional(),
+    category: optionalShelfCategorySchema,
+    deweyRange: optionalShelfDeweyRangeSchema,
   })
   .refine((data) => Object.values(data).some((val) => val !== undefined), {
     message: "Güncellenecek en az bir raf alanı belirtilmelidir.",
@@ -222,6 +273,7 @@ export const shelfPlacementResponseSchema = z.object({
   copyId: z.string().uuid(),
   assetNumber: z.string(),
   materialTitle: z.string(),
+  deweyCode: z.string().nullable().optional(),
   /** Unchanged by the placement; a copy that is still lent out was perhaps never returned. */
   loanStatus: z.enum(COPY_LOAN_STATUSES),
   alreadyThere: z.boolean(),
@@ -262,6 +314,8 @@ export const batchCreateShelvesGridInputSchema = z
       .trim()
       .max(80, "Etiket öneki en fazla 80 karakter olabilir.")
       .optional(),
+    category: optionalShelfCategorySchema,
+    deweyRange: optionalShelfDeweyRangeSchema,
   })
   .superRefine((data, ctx) => {
     const rStart = data.startRow.charCodeAt(0);
@@ -329,17 +383,31 @@ export const kioskShelfChipSchema = z.object({
   id: z.string().uuid(),
   code: z.string(),
   label: z.string().nullable(),
+  category: z.string().nullable().default(null),
+  deweyRange: z.string().nullable().default(null),
   unitName: z.string(),
   bookCount: z.number().int().min(0),
 });
 
 export type KioskShelfChip = z.infer<typeof kioskShelfChipSchema>;
 
+export const kioskCategoryChipSchema = z.object({
+  category: z.string(),
+  shelfCount: z.number().int().min(0),
+  /** Visible copies on active shelves of this category (strictly aligned with kioskCopyVisible). */
+  bookCount: z.number().int().min(0),
+  /** Available copies on active shelves of this category (good & available & loanable). */
+  availableCount: z.number().int().min(0),
+});
+
+export type KioskCategoryChip = z.infer<typeof kioskCategoryChipSchema>;
+
 export const kioskOverviewDtoSchema = z.object({
   schoolCode: z.string(),
   schoolName: z.string(),
   schoolLogoDataUrl: z.string().nullable(),
   shelves: z.array(kioskShelfChipSchema),
+  categories: z.array(kioskCategoryChipSchema).default([]),
   totalActiveMaterials: z.number().int().min(0),
 });
 
@@ -357,6 +425,12 @@ export const kioskSearchQuerySchema = z.object({
     .max(SHELF_CODE_MAX_LENGTH)
     .optional()
     .transform((v) => (v && v.length > 0 ? normalizeShelfCode(v) : undefined)),
+  category: z
+    .string()
+    .trim()
+    .max(SHELF_CATEGORY_MAX_LENGTH)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(48).default(24),
 });
@@ -371,6 +445,8 @@ export const kioskMaterialItemSchema = z.object({
   ...materialCoverResponseSchema.shape,
   availableCopies: z.number().int().min(0),
   totalCopies: z.number().int().min(0),
+  /** Earliest calendar day in Türkiye (`YYYY-MM-DD`) an on-loan copy is due back; null when available or none loaned. */
+  nextDueDate: z.iso.date().nullable().optional(),
   shelves: z.array(materialShelfSummaryItemSchema),
 });
 
@@ -412,6 +488,7 @@ export type KioskLoanedShelfCopy = z.infer<typeof kioskLoanedShelfCopySchema>;
 export const kioskShelfResponseSchema = z.strictObject({
   schoolCode: z.string(),
   shelfCode: z.string(),
+  shelfCategory: z.string().nullable().optional(),
   /** On the shelf and ready to borrow. */
   available: z.strictObject({
     items: z.array(kioskShelfCopySchema),

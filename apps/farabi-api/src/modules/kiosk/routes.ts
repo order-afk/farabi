@@ -15,6 +15,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   kioskSearchQuerySchema,
   parseBarcode,
+  type KioskCategoryChip,
   type KioskMaterialItem,
   type KioskOverviewDto,
   type KioskSearchResponse,
@@ -124,44 +125,95 @@ async function getKioskCopyCountsByMaterialIds(
   db: FarabiDatabase,
   schoolId: string,
   schoolMaterialIds: readonly string[],
-): Promise<Map<string, { totalCopies: number; availableCopies: number }>> {
+  category?: string,
+): Promise<
+  Map<
+    string,
+    {
+      totalCopies: number;
+      availableCopies: number;
+      nextDueDate: string | null;
+    }
+  >
+> {
   const countsMap = new Map<
     string,
-    { totalCopies: number; availableCopies: number }
+    {
+      totalCopies: number;
+      availableCopies: number;
+      nextDueDate: string | null;
+    }
   >();
   if (schoolMaterialIds.length === 0) {
     return countsMap;
   }
 
-  const rows = await db
-    .select({
-      schoolMaterialId: copies.schoolMaterialId,
-      totalCopies: sql<number>`count(*)::int`,
-      availableCopies: sql<number>`count(*) filter (where ${kioskCopyAvailable})::int`,
-    })
-    .from(copies)
-    .innerJoin(
-      schoolMaterials,
-      and(
-        eq(schoolMaterials.id, copies.schoolMaterialId),
-        eq(schoolMaterials.schoolId, copies.schoolId),
-        isNull(schoolMaterials.deletedAt),
-      ),
-    )
-    .where(
-      and(
-        eq(copies.schoolId, schoolId),
-        inArray(copies.schoolMaterialId, [...schoolMaterialIds]),
-        isNull(copies.deletedAt),
-        kioskCopyVisible,
-      ),
-    )
-    .groupBy(copies.schoolMaterialId);
+  const baseConditions: SQL[] = [
+    eq(copies.schoolId, schoolId),
+    inArray(copies.schoolMaterialId, [...schoolMaterialIds]),
+    isNull(copies.deletedAt),
+    kioskCopyVisible,
+  ];
+
+  const selectFields = {
+    schoolMaterialId: copies.schoolMaterialId,
+    totalCopies: sql<number>`count(distinct ${copies.id})::int`,
+    availableCopies: sql<number>`count(distinct ${copies.id}) filter (where ${kioskCopyAvailable})::int`,
+    nextDueDate: sql<string | null>`to_char(min(${loans.dueAt}) filter (where ${kioskCopyOnLoan}) at time zone 'Europe/Istanbul', 'YYYY-MM-DD')`,
+  };
+
+  const openLoanJoin = and(
+    eq(loans.copyId, copies.id),
+    eq(loans.schoolId, copies.schoolId),
+    isNull(loans.returnedAt),
+  );
+
+  const rows = category
+    ? await db
+        .select(selectFields)
+        .from(copies)
+        .innerJoin(
+          schoolMaterials,
+          and(
+            eq(schoolMaterials.id, copies.schoolMaterialId),
+            eq(schoolMaterials.schoolId, copies.schoolId),
+            isNull(schoolMaterials.deletedAt),
+          ),
+        )
+        .innerJoin(
+          shelfLocations,
+          and(
+            eq(shelfLocations.id, copies.shelfLocationId),
+            eq(shelfLocations.schoolId, copies.schoolId),
+            eq(shelfLocations.isActive, true),
+            eq(shelfLocations.category, category),
+          ),
+        )
+        .leftJoin(loans, openLoanJoin)
+        .where(and(...baseConditions))
+        .groupBy(copies.schoolMaterialId)
+    : await db
+        .select(selectFields)
+        .from(copies)
+        .innerJoin(
+          schoolMaterials,
+          and(
+            eq(schoolMaterials.id, copies.schoolMaterialId),
+            eq(schoolMaterials.schoolId, copies.schoolId),
+            isNull(schoolMaterials.deletedAt),
+          ),
+        )
+        .leftJoin(loans, openLoanJoin)
+        .where(and(...baseConditions))
+        .groupBy(copies.schoolMaterialId);
 
   for (const row of rows) {
+    const availableCopies = Number(row.availableCopies ?? 0);
     countsMap.set(row.schoolMaterialId, {
       totalCopies: Number(row.totalCopies ?? 0),
-      availableCopies: Number(row.availableCopies ?? 0),
+      availableCopies,
+      // Expose day-level due date only when all visible copies are currently on loan
+      nextDueDate: availableCopies === 0 ? (row.nextDueDate ?? null) : null,
     });
   }
 
@@ -172,6 +224,7 @@ async function getKioskShelfSummariesByMaterialIds(
   db: FarabiDatabase,
   schoolId: string,
   schoolMaterialIds: readonly string[],
+  category?: string,
 ): Promise<Map<string, MaterialShelfSummaryItem[]>> {
   const map = new Map<string, MaterialShelfSummaryItem[]>();
   if (schoolMaterialIds.length === 0) {
@@ -183,6 +236,7 @@ async function getKioskShelfSummariesByMaterialIds(
       schoolMaterialId: copies.schoolMaterialId,
       code: shelfLocations.code,
       label: shelfLocations.label,
+      category: shelfLocations.category,
       unitName: libraryUnits.name,
       sortOrder: shelfLocations.sortOrder,
       totalCount: sql<number>`count(*)::int`,
@@ -203,6 +257,7 @@ async function getKioskShelfSummariesByMaterialIds(
         eq(shelfLocations.id, copies.shelfLocationId),
         eq(shelfLocations.schoolId, copies.schoolId),
         eq(shelfLocations.isActive, true),
+        category ? eq(shelfLocations.category, category) : undefined,
       ),
     )
     .innerJoin(
@@ -224,6 +279,7 @@ async function getKioskShelfSummariesByMaterialIds(
       copies.schoolMaterialId,
       shelfLocations.code,
       shelfLocations.label,
+      shelfLocations.category,
       libraryUnits.name,
       shelfLocations.sortOrder,
     )
@@ -234,6 +290,7 @@ async function getKioskShelfSummariesByMaterialIds(
     existing.push({
       code: row.code,
       label: row.label ?? null,
+      ...(row.category ? { category: row.category } : {}),
       unitName: row.unitName,
       availableCount: Number(row.availableCount ?? 0),
       totalCount: Number(row.totalCount ?? 0),
@@ -301,8 +358,8 @@ async function getShelfCopies(
   db: FarabiDatabase,
   schoolId: string,
   shelfCode: string,
-  query: { q?: string | undefined; limit: number },
-): Promise<Pick<KioskShelfResponse, "available" | "onLoan">> {
+  query: { q?: string | undefined; category?: string | undefined; limit: number },
+): Promise<Pick<KioskShelfResponse, "available" | "onLoan" | "shelfCategory">> {
   const onThisShelf = and(
     eq(copies.schoolId, schoolId),
     isNull(copies.deletedAt),
@@ -310,6 +367,7 @@ async function getShelfCopies(
     isNull(schoolMaterials.deletedAt),
     eq(shelfLocations.isActive, true),
     eq(shelfLocations.code, shelfCode),
+    query.category ? eq(shelfLocations.category, query.category) : undefined,
     query.q ? await titleMatches(db, schoolId, query.q) : undefined,
   );
   const ownShelf = and(
@@ -335,7 +393,20 @@ async function getShelfCopies(
     total: sql<number>`(count(*) over ())::int`,
   };
 
-  const [availableRows, loanedRows] = await Promise.all([
+  const [shelfMetaRows, availableRows, loanedRows] = await Promise.all([
+    db
+      .select({ category: shelfLocations.category })
+      .from(shelfLocations)
+      .where(
+        and(
+          eq(shelfLocations.schoolId, schoolId),
+          eq(shelfLocations.isActive, true),
+          eq(shelfLocations.code, shelfCode),
+          query.category ? eq(shelfLocations.category, query.category) : undefined,
+        ),
+      )
+      .orderBy(asc(shelfLocations.sortOrder))
+      .limit(1),
     db
       .select(bookFields)
       .from(copies)
@@ -384,7 +455,9 @@ async function getShelfCopies(
     ...coverFields(row.coverVersion),
     shelfCode: row.shelfCode,
   });
+  const shelfCategory = shelfMetaRows[0]?.category ?? null;
   return {
+    ...(shelfCategory ? { shelfCategory } : {}),
     available: {
       items: availableRows.map(toBook),
       total: availableRows[0]?.total ?? 0,
@@ -437,8 +510,12 @@ export async function registerKioskRoutes(
           id: shelfLocations.id,
           code: shelfLocations.code,
           label: shelfLocations.label,
+          category: shelfLocations.category,
+          deweyRange: shelfLocations.deweyRange,
+          sortOrder: shelfLocations.sortOrder,
           unitName: libraryUnits.name,
           bookCount: sql<number>`count(distinct ${copies.id}) filter (where ${and(isNotNull(schoolMaterials.id), kioskCopyVisible)})::int`,
+          availableCount: sql<number>`count(distinct ${copies.id}) filter (where ${and(isNotNull(schoolMaterials.id), kioskCopyAvailable)})::int`,
         })
         .from(shelfLocations)
         .innerJoin(
@@ -475,6 +552,53 @@ export async function registerKioskRoutes(
         .groupBy(shelfLocations.id, libraryUnits.name)
         .orderBy(asc(shelfLocations.sortOrder), asc(shelfLocations.code));
 
+      // Aggregate distinct active categories directly from active shelf rows so counts
+      // remain strictly aligned with kioskCopyVisible and never include inactive shelves.
+      const categoryAgg = new Map<
+        string,
+        {
+          category: string;
+          shelfCount: number;
+          bookCount: number;
+          availableCount: number;
+          minSortOrder: number;
+        }
+      >();
+      for (const row of shelfRows) {
+        const cat = row.category?.trim();
+        if (!cat) continue;
+        const current = categoryAgg.get(cat);
+        const books = Number(row.bookCount ?? 0);
+        const avail = Number(row.availableCount ?? 0);
+        if (current) {
+          current.shelfCount += 1;
+          current.bookCount += books;
+          current.availableCount += avail;
+          current.minSortOrder = Math.min(current.minSortOrder, row.sortOrder);
+        } else {
+          categoryAgg.set(cat, {
+            category: cat,
+            shelfCount: 1,
+            bookCount: books,
+            availableCount: avail,
+            minSortOrder: row.sortOrder,
+          });
+        }
+      }
+
+      const categories: KioskCategoryChip[] = [...categoryAgg.values()]
+        .sort(
+          (a, b) =>
+            a.minSortOrder - b.minSortOrder ||
+            a.category.localeCompare(b.category, "tr-TR"),
+        )
+        .map(({ category, shelfCount, bookCount, availableCount }) => ({
+          category,
+          shelfCount,
+          bookCount,
+          availableCount,
+        }));
+
       const response: KioskOverviewDto = {
         schoolCode: school.code,
         schoolName: school.name,
@@ -483,9 +607,12 @@ export async function registerKioskRoutes(
           id: row.id,
           code: row.code,
           label: row.label ?? null,
+          category: row.category ?? null,
+          deweyRange: row.deweyRange ?? null,
           unitName: row.unitName,
           bookCount: Number(row.bookCount ?? 0),
         })),
+        categories,
         totalActiveMaterials: Number(countRow?.total ?? 0),
       };
 
@@ -521,6 +648,23 @@ export async function registerKioskRoutes(
         eq(schoolMaterials.schoolId, school.id),
         isNull(schoolMaterials.deletedAt),
       ];
+
+      if (query.category) {
+        conditions.push(
+          sql`exists (
+            select 1 from ${copies}
+            inner join ${shelfLocations}
+              on ${shelfLocations.id} = ${copies.shelfLocationId}
+             and ${shelfLocations.schoolId} = ${copies.schoolId}
+            where ${copies.schoolId} = ${school.id}
+              and ${copies.schoolMaterialId} = ${schoolMaterials.id}
+              and ${copies.deletedAt} is null
+              and ${shelfLocations.isActive} = true
+              and ${shelfLocations.category} = ${query.category}
+              and ${kioskCopyVisible}
+          )`,
+        );
+      }
 
       if (query.q) {
         conditions.push(await titleMatches(db, school.id, query.q));
@@ -563,8 +707,18 @@ export async function registerKioskRoutes(
 
       const materialIds = rows.map((r) => r.materialId);
       const [countsMap, shelvesMap] = await Promise.all([
-        getKioskCopyCountsByMaterialIds(db, school.id, materialIds),
-        getKioskShelfSummariesByMaterialIds(db, school.id, materialIds),
+        getKioskCopyCountsByMaterialIds(
+          db,
+          school.id,
+          materialIds,
+          query.category,
+        ),
+        getKioskShelfSummariesByMaterialIds(
+          db,
+          school.id,
+          materialIds,
+          query.category,
+        ),
       ]);
 
       const items: KioskMaterialItem[] = rows.map((row) => {
@@ -579,6 +733,7 @@ export async function registerKioskRoutes(
           ...coverFields(row.coverVersion),
           availableCopies: counts?.availableCopies ?? 0,
           totalCopies: counts?.totalCopies ?? 0,
+          nextDueDate: counts?.nextDueDate ?? null,
           shelves: shelvesMap.get(row.materialId) ?? [],
         };
       });
