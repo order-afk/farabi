@@ -651,8 +651,8 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
         onSaveDetails={handleSaveShelfDetails}
       />
 
-      {/* Stays at the bottom of the screen, so messages and actions are in sight in a long list. */}
-      <div className="sticky bottom-0 z-20 space-y-2">
+      {/* Stays slightly above the bottom edge of the screen so messages and actions stay fully in view without sub-pixel clipping on phones. */}
+      <div className="sticky bottom-2 z-20 space-y-2">
         {errorMessage && (
           <div
             role="alert"

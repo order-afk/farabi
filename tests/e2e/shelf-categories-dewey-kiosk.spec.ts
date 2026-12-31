@@ -61,8 +61,12 @@ test.describe("Shelf Categories, DOS 20 Suggestions & Kiosk Category Browsing", 
   }) => {
     test.setTimeout(120_000);
     const runId = Date.now().toString().slice(-6);
-    const litShelfCode = `EDB-${runId}`;
-    const histShelfCode = `TRH-${runId}`;
+    const revSuffix = Math.max(0, 9_999_999_999 - Math.floor(Date.now() / 1000))
+      .toString(36)
+      .toUpperCase()
+      .padStart(7, "0");
+    const litShelfCode = `E-${revSuffix}`;
+    const histShelfCode = `T-${revSuffix}`;
     const bookTitle = `E2E DOS20 Türk Romanı ${runId}`;
     const bookAsset = `DOS-${runId}-1`;
 
