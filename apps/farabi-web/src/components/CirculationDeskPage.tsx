@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import {
   COPY_CONDITIONS,
   COPY_CONDITION_LABELS_TR,
+  formatShelfSuggestionLabel,
   isBookBarcode,
   isStudentBarcodePayload,
   parseBarcode,
@@ -426,9 +427,12 @@ export default function CirculationDeskPage({
         });
         const conditionLabel = COPY_CONDITION_LABELS_TR[result.copy.condition];
         const shelfLoc = result.copy.shelfLocation;
+        const suggestedShelf = result.copy.suggestedShelf;
         const shelfPromptText = shelfLoc
-          ? ` • Raf Yerleşimi: ${shelfLoc.unitName} · ${shelfLoc.code}${shelfLoc.label ? ` (${shelfLoc.label})` : ""}`
-          : "";
+          ? ` • Raf Yerleşimi: ${shelfLoc.unitName} · ${formatShelfSuggestionLabel(shelfLoc)}`
+          : suggestedShelf
+            ? ` • Önerilen raf: ${formatShelfSuggestionLabel(suggestedShelf)}`
+            : "";
         clearMissedScan(assetNumber);
         if (result.copy.loanStatus === "reserved") {
           // Null for a student assistant, who is not told whose reservation it is.
@@ -480,7 +484,7 @@ export default function CirculationDeskPage({
             type: "return",
             assetNumber: result.copy.assetNumber,
             title: result.loan.materialTitle,
-            detail: `Müsait • ${conditionLabel}${shelfLoc ? ` • Raf: ${shelfLoc.code}` : ""}`,
+            detail: `Müsait • ${conditionLabel}${shelfLoc ? ` • Raf: ${shelfLoc.code}` : suggestedShelf ? ` • Önerilen raf: ${suggestedShelf.code}` : ""}`,
           });
         }
       } catch (err) {

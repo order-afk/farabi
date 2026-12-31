@@ -1,6 +1,9 @@
-import { useRef, useState, type FormEvent, type RefObject } from "react";
+import { useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import {
   COPY_LOAN_STATUS_LABELS_TR,
+  formatShelfSuggestionLabel,
+  inferDos20Preset,
+  rankShelvesForDewey,
   readCopyLabel,
   type LibraryUnitDto,
   type ShelfLocationDto,
@@ -30,6 +33,14 @@ interface PlaceOnShelfDialogProps {
   initialShelfId: string;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
+}
+
+function formatShelfOptionLabel(item: ShelfLocationDto): string {
+  const detail = item.category || item.label;
+  let text = item.code;
+  if (detail) text += ` — ${detail}`;
+  if (item.deweyRange) text += ` (${item.deweyRange})`;
+  return text;
 }
 
 function describePlacement(placement: Placement): string {
@@ -64,6 +75,7 @@ export function PlaceOnShelfDialog({
   onClose,
 }: PlaceOnShelfDialogProps) {
   const [chosenId, setChosenId] = useState(initialShelfId);
+  const [deweyHint, setDeweyHint] = useState("");
   const [shelf, setShelf] = useState<ShelfLocationDto | null>(null);
   /** Known from the first answer on: the list of shelves is older than this dialog. */
   const [shelfCount, setShelfCount] = useState<number | null>(null);
@@ -78,17 +90,29 @@ export function PlaceOnShelfDialog({
   /** Books are scanned faster than the server answers, so the scans wait in line. */
   const queue = useRef(Promise.resolve());
 
-  const groups = units
-    .map((unit) => ({
-      unit,
-      shelves: shelves.filter(
-        (item) => item.isActive && item.libraryUnitId === unit.id,
-      ),
-    }))
-    .filter((group) => group.shelves.length > 0);
-  const chosen = groups
-    .flatMap((group) => group.shelves)
-    .find((item) => item.id === chosenId);
+  const groups = useMemo(
+    () =>
+      units
+        .map((unit) => ({
+          unit,
+          shelves: shelves.filter(
+            (item) => item.isActive && item.libraryUnitId === unit.id,
+          ),
+        }))
+        .filter((group) => group.shelves.length > 0),
+    [shelves, units],
+  );
+  const activeShelves = useMemo(
+    () => groups.flatMap((group) => group.shelves),
+    [groups],
+  );
+  const chosen = activeShelves.find((item) => item.id === chosenId);
+
+  const deweySuggestions = useMemo(
+    () => rankShelvesForDewey(deweyHint, activeShelves).slice(0, 3),
+    [deweyHint, activeShelves],
+  );
+  const inferredPreset = useMemo(() => inferDos20Preset(deweyHint), [deweyHint]);
 
   const addFailure = (assetNumber: string | null, message: string) => {
     const key = (nextKey.current += 1);
@@ -166,37 +190,92 @@ export function PlaceOnShelfDialog({
                 Aktif raf yok. Önce bir raf ekleyin.
               </p>
             ) : (
-              <div className="space-y-1">
-                <label htmlFor="place-shelf" className="block text-sm font-semibold">
-                  Hangi rafa?
-                </label>
-                <select
-                  id="place-shelf"
-                  aria-describedby="place-shelf-hint"
-                  value={chosen?.id ?? ""}
-                  onChange={(event) => setChosenId(event.target.value)}
-                  className="farabi-input w-full rounded px-3 py-1.5 text-sm"
-                >
-                  <option value="">Raf seçin…</option>
-                  {groups.map(({ unit, shelves: unitShelves }) => (
-                    <optgroup key={unit.id} label={unit.name}>
-                      {unitShelves.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {`${item.code}${item.label ? ` — ${item.label}` : ""}`}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <p
-                  id="place-shelf-hint"
-                  className="text-xs"
-                  style={{ color: "var(--farabi-text-muted)" }}
-                >
-                  Rafı seçtikten sonra kitapların kütüphane etiketlerini art arda
-                  okutun.
-                </p>
-              </div>
+              <>
+                <div className="space-y-1">
+                  <label htmlFor="place-shelf" className="block text-sm font-semibold">
+                    Hangi rafa?
+                  </label>
+                  <select
+                    id="place-shelf"
+                    aria-describedby="place-shelf-hint"
+                    value={chosen?.id ?? ""}
+                    onChange={(event) => setChosenId(event.target.value)}
+                    className="farabi-input w-full rounded px-3 py-1.5 text-sm"
+                  >
+                    <option value="">Raf seçin…</option>
+                    {groups.map(({ unit, shelves: unitShelves }) => (
+                      <optgroup key={unit.id} label={unit.name}>
+                        {unitShelves.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {formatShelfOptionLabel(item)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <p
+                    id="place-shelf-hint"
+                    className="text-xs"
+                    style={{ color: "var(--farabi-text-muted)" }}
+                  >
+                    Rafı seçtikten sonra kitapların kütüphane etiketlerini art arda
+                    okutun.
+                  </p>
+                </div>
+
+                {activeShelves.some((item) => Boolean(item.deweyRange)) && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="place-dewey-hint"
+                      className="block text-xs font-semibold"
+                    >
+                      Dewey koduna göre raf öner (isteğe bağlı)
+                    </label>
+                    <input
+                      id="place-dewey-hint"
+                      type="text"
+                      value={deweyHint}
+                      spellCheck={false}
+                      autoCorrect="off"
+                      onChange={(event) => setDeweyHint(event.target.value)}
+                      placeholder="Örn. 813.01 veya 956.1"
+                      data-testid="place-dewey-input"
+                      className="farabi-input w-full rounded px-3 py-1.5 text-xs font-mono"
+                    />
+                    {deweySuggestions.length > 0 ? (
+                      <div
+                        data-testid="place-dewey-suggestions"
+                        className="flex flex-wrap gap-1.5 pt-0.5"
+                      >
+                        {deweySuggestions.map(({ shelf: suggested }) => {
+                          const isChosen = chosenId === suggested.id;
+                          return (
+                            <button
+                              key={suggested.id}
+                              type="button"
+                              data-testid={`place-suggest-shelf-${suggested.code}`}
+                              onClick={() => setChosenId(suggested.id)}
+                              className={`${isChosen ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-2.5 py-1 text-xs font-semibold cursor-pointer text-left`}
+                            >
+                              {`Önerilen raf: ${formatShelfSuggestionLabel(suggested)}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      deweyHint.trim().length > 0 &&
+                      inferredPreset && (
+                        <p
+                          className="text-xs"
+                          style={{ color: "var(--farabi-text-muted)" }}
+                        >
+                          {`DOS 20: ${inferredPreset.category} (${inferredPreset.deweyRange}) için eşleşen aktif raf bulunamadı.`}
+                        </p>
+                      )
+                    )}
+                  </div>
+                )}
+              </>
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <button
@@ -227,6 +306,13 @@ export function PlaceOnShelfDialog({
                   {shelf.code}
                   {shelf.label ? ` — ${shelf.label}` : ""}
                 </p>
+                {(shelf.category || shelf.deweyRange) && (
+                  <p className="text-xs font-semibold" style={{ color: "var(--farabi-teal-text)" }}>
+                    {[shelf.category, shelf.deweyRange ? `(${shelf.deweyRange})` : null]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </p>
+                )}
                 <p
                   data-testid="place-shelf-count"
                   className="text-xs tabular-nums"
@@ -335,6 +421,11 @@ export function PlaceOnShelfDialog({
             >
               {placements.map((item) => {
                 const warning = statusWarning(item);
+                const suggested = item.deweyCode
+                  ? rankShelvesForDewey(item.deweyCode, activeShelves)[0]?.shelf
+                  : undefined;
+                const showSwitchHint =
+                  suggested && shelf && suggested.id !== shelf.id;
                 return (
                   <li
                     key={item.key}
@@ -346,6 +437,23 @@ export function PlaceOnShelfDialog({
                       <span className="font-mono">{item.assetNumber}</span>
                       {` · ${describePlacement(item)}`}
                     </p>
+                    {showSwitchHint && (
+                      <div className="mt-1">
+                        <button
+                          type="button"
+                          disabled={waiting > 0}
+                          data-testid={`place-log-suggest-${suggested.code}`}
+                          onClick={() => {
+                            setChosenId(suggested.id);
+                            setShelf(suggested);
+                            setShelfCount(null);
+                          }}
+                          className="farabi-btn-secondary rounded px-2 py-0.5 text-xs font-semibold cursor-pointer"
+                        >
+                          {`Önerilen raf: ${formatShelfSuggestionLabel(suggested)} (Rafa geç)`}
+                        </button>
+                      </div>
+                    )}
                     {warning && (
                       <p
                         className="mt-1 rounded px-2 py-1 text-xs font-semibold"

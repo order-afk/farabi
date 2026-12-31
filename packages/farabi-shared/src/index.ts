@@ -15,6 +15,7 @@ export * from "./student-import-schemas";
 export * from "./reports-schemas";
 export * from "./reading-schemas";
 export * from "./author-similarity";
+export * from "./dewey-dos20";
 export * from "./shelf-kiosk-schemas";
 export * from "./inventory-session-schemas";
 export * from "./damage-report-schemas";

@@ -4,6 +4,9 @@ import {
   COPY_CONDITION_LABELS_TR,
   COPY_LOAN_STATUS_LABELS_TR,
   MATERIAL_TYPE_LABELS_TR,
+  formatShelfSuggestionLabel,
+  inferDos20Category,
+  rankShelvesForDewey,
   type LibraryUnitDto,
   type MaterialDetailDto,
   type MaterialSummaryDto,
@@ -632,13 +635,48 @@ export default function MaterialDetailPage({
                   </dd>
                 </div>
               )}
+              {material.deweyCode && (
+                <div>
+                  <dt style={{ color: "var(--farabi-text-muted)" }}>
+                    Dewey (DOS 20)
+                  </dt>
+                  <dd className="font-semibold tabular-nums mt-0.5">
+                    <span className="font-mono">{material.deweyCode}</span>
+                    {(() => {
+                      const dosCategory = inferDos20Category(material.deweyCode);
+                      return dosCategory ? ` — ${dosCategory}` : "";
+                    })()}
+                  </dd>
+                </div>
+              )}
             </dl>
           </div>
         );
       })()}
 
       {/* Physical Copies Section (Desk roles only) */}
-      {isDeskRole && (
+      {isDeskRole && (() => {
+        const unitShelvesForAdd = shelves.filter(
+          (s) => !selectedUnitId || s.libraryUnitId === selectedUnitId,
+        );
+        const addUnitSuggestions = rankShelvesForDewey(
+          material.deweyCode,
+          unitShelvesForAdd,
+        );
+        const addSuggestions = (
+          addUnitSuggestions.length > 0
+            ? addUnitSuggestions
+            : rankShelvesForDewey(material.deweyCode, shelves)
+        ).slice(0, 3);
+        const formatOption = (s: ShelfLocationDto) => {
+          const detail = s.category || s.label;
+          let text = s.code;
+          if (detail) text += ` — ${detail}`;
+          if (s.deweyRange) text += ` (${s.deweyRange})`;
+          return text;
+        };
+
+        return (
         <div className="space-y-3.5">
           <h2 className="text-base font-bold font-editorial">Fiziksel Nüshalar</h2>
 
@@ -691,14 +729,11 @@ export default function MaterialDetailPage({
                     className="farabi-input w-full rounded px-3 py-1.5 text-sm"
                   >
                     <option value="">Raf atanmadı</option>
-                    {shelves
-                      .filter((s) => !selectedUnitId || s.libraryUnitId === selectedUnitId)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.code}
-                          {s.label ? ` — ${s.label}` : ""}
-                        </option>
-                      ))}
+                    {unitShelvesForAdd.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {formatOption(s)}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -737,6 +772,33 @@ export default function MaterialDetailPage({
                   />
                 </div>
               </div>
+
+              {addSuggestions.length > 0 && (
+                <div
+                  data-testid="add-copy-shelf-suggestions"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {addSuggestions.map(({ shelf: suggested }) => {
+                    const isSelected = selectedShelfId === suggested.id;
+                    return (
+                      <button
+                        key={suggested.id}
+                        type="button"
+                        data-testid={`suggest-shelf-add-${suggested.code}`}
+                        onClick={() => {
+                          if (suggested.libraryUnitId !== selectedUnitId) {
+                            setSelectedUnitId(suggested.libraryUnitId);
+                          }
+                          setSelectedShelfId(suggested.id);
+                        }}
+                        className={`${isSelected ? "farabi-btn-primary" : "farabi-btn-secondary"} rounded px-2.5 py-1 text-xs font-semibold cursor-pointer`}
+                      >
+                        {`Önerilen raf: ${formatShelfSuggestionLabel(suggested)}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div>
                 <label
@@ -803,7 +865,19 @@ export default function MaterialDetailPage({
                     </td>
                   </tr>
                 ) : (
-                  material.copies.map((copy) => (
+                  material.copies.map((copy) => {
+                    const copyUnitShelves = shelves.filter(
+                      (s) => s.libraryUnitId === copy.unitId,
+                    );
+                    const copySuggested = material.deweyCode
+                      ? rankShelvesForDewey(material.deweyCode, copyUnitShelves)[0]
+                          ?.shelf
+                      : undefined;
+                    const showCopySuggestion =
+                      canMutate &&
+                      copySuggested &&
+                      copy.shelfLocationId !== copySuggested.id;
+                    return (
                     <tr
                       key={copy.id}
                       className="border-t"
@@ -837,10 +911,13 @@ export default function MaterialDetailPage({
                             }}
                           >
                             Raf: {copy.shelfLocation.code}
+                            {copy.shelfLocation.category
+                              ? ` · ${copy.shelfLocation.category}`
+                              : ""}
                           </span>
                         )}
                         {canMutate && shelves.length > 0 && (
-                          <div className="mt-1">
+                          <div className="mt-1 space-y-1">
                             <select
                               aria-label={`${copy.assetNumber} raf konumu`}
                               value={copy.shelfLocationId ?? ""}
@@ -867,15 +944,29 @@ export default function MaterialDetailPage({
                                       : " (pasif)"}
                                   </option>
                                 )}
-                              {shelves
-                                .filter((s) => s.libraryUnitId === copy.unitId)
-                                .map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.code}
-                                    {s.label ? ` (${s.label})` : ""}
-                                  </option>
-                                ))}
+                              {copyUnitShelves.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {formatOption(s)}
+                                </option>
+                              ))}
                             </select>
+                            {showCopySuggestion && (
+                              <div>
+                                <button
+                                  type="button"
+                                  data-testid={`copy-suggest-shelf-${copy.assetNumber}`}
+                                  onClick={() =>
+                                    void handleCopyShelfChange(
+                                      copy.id,
+                                      copySuggested.id,
+                                    )
+                                  }
+                                  className="farabi-btn-secondary rounded px-2 py-0.5 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  {`Önerilen raf: ${formatShelfSuggestionLabel(copySuggested)}`}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -982,13 +1073,15 @@ export default function MaterialDetailPage({
                         </td>
                       )}
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {editing && (
         <EditMaterialDialog

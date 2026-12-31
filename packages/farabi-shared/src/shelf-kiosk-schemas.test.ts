@@ -3,12 +3,15 @@ import { AUDIT_ACTION_LABELS_TR, updateSchoolPolicySchema } from "./reports-sche
 import {
   batchCreateShelvesGridInputSchema,
   createShelfLocationInputSchema,
+  kioskOverviewDtoSchema,
   kioskSearchQuerySchema,
   kioskSearchResponseSchema,
   kioskShelfResponseSchema,
   normalizeShelfCode,
   parseShelfQrPayload,
   SHELF_BATCH_MAX_COUNT,
+  shelfBulkRequestSchema,
+  updateShelfLocationInputSchema,
 } from "./shelf-kiosk-schemas";
 
 const UNIT_ID = "11111111-1111-4111-8111-111111111111";
@@ -19,14 +22,55 @@ describe("shelf-kiosk-schemas", () => {
     expect(normalizeShelfCode("tarih 1")).toBe("TARIH-1");
   });
 
-  it("validates single shelf creation", () => {
+  it("validates single shelf creation with category and normalized deweyRange", () => {
     const parsed = createShelfLocationInputSchema.parse({
       libraryUnitId: UNIT_ID,
       code: " b2 ",
-      label: "Türk Edebiyatı",
+      label: "B Katı",
+      category: "  Türk Edebiyatı ",
+      deweyRange: " 810 - 819 , 894.35 ",
     });
     expect(parsed.code).toBe("B2");
-    expect(parsed.label).toBe("Türk Edebiyatı");
+    expect(parsed.label).toBe("B Katı");
+    expect(parsed.category).toBe("Türk Edebiyatı");
+    expect(parsed.deweyRange).toBe("810-819, 894.35");
+
+    const invalid = createShelfLocationInputSchema.safeParse({
+      libraryUnitId: UNIT_ID,
+      code: "B3",
+      deweyRange: "820-810",
+    });
+    expect(invalid.success).toBe(false);
+  });
+
+  it("supports clearing category and deweyRange on single and bulk updates", () => {
+    const clearedSingle = updateShelfLocationInputSchema.parse({
+      category: "   ",
+      deweyRange: "",
+    });
+    expect(clearedSingle.category).toBeNull();
+    expect(clearedSingle.deweyRange).toBeNull();
+
+    const bulk = shelfBulkRequestSchema.parse({
+      action: "update",
+      ids: [UNIT_ID],
+      changes: {
+        category: "Dünya Edebiyatı",
+        deweyRange: "820 - 899",
+      },
+    });
+    expect(bulk.action).toBe("update");
+    if (bulk.action === "update") {
+      expect(bulk.changes.category).toBe("Dünya Edebiyatı");
+      expect(bulk.changes.deweyRange).toBe("820-899");
+    }
+
+    const badBulk = shelfBulkRequestSchema.safeParse({
+      action: "update",
+      ids: [UNIT_ID],
+      changes: { deweyRange: "abc" },
+    });
+    expect(badBulk.success).toBe(false);
   });
 
   it("validates batch grid generator and caps count at 120", () => {
@@ -90,13 +134,29 @@ describe("shelf-kiosk-schemas", () => {
     );
   });
 
-  it("parses 1-indexed kiosk search page defaults and additive response metadata", () => {
+  it("parses 1-indexed kiosk search page defaults, category filter, and additive response metadata", () => {
     expect(kioskSearchQuerySchema.parse({})).toEqual({ page: 1, limit: 24 });
-    expect(kioskSearchQuerySchema.parse({ page: "4", limit: "48" })).toEqual({
+    expect(
+      kioskSearchQuerySchema.parse({
+        page: "4",
+        limit: "48",
+        category: " Türk Edebiyatı ",
+      }),
+    ).toEqual({
       page: 4,
       limit: 48,
+      category: "Türk Edebiyatı",
     });
     expect(kioskSearchQuerySchema.safeParse({ page: 0 }).success).toBe(false);
+
+    const overview = kioskOverviewDtoSchema.parse({
+      schoolCode: "DZC-FARABI-AL",
+      schoolName: "Farabi Anadolu Lisesi",
+      schoolLogoDataUrl: null,
+      shelves: [],
+      totalActiveMaterials: 0,
+    });
+    expect(overview.categories).toEqual([]);
 
     expect(
       kioskSearchResponseSchema.parse({

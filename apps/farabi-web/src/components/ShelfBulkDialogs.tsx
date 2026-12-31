@@ -1,10 +1,11 @@
 import { useState, type ReactNode, type RefObject } from "react";
-import type {
-  LibraryUnitDto,
-  ShelfBulkBlocked,
-  ShelfBulkRequest,
-  ShelfBulkResponse,
-  ShelfLocationDto,
+import {
+  DOS20_SHELF_PRESETS,
+  type LibraryUnitDto,
+  type ShelfBulkBlocked,
+  type ShelfBulkRequest,
+  type ShelfBulkResponse,
+  type ShelfLocationDto,
 } from "@farabi/shared";
 import { formatApiError } from "../lib/api-client";
 import { runShelfBulkAction } from "../lib/inventory-client";
@@ -358,9 +359,22 @@ export function EditShelvesDialog({
   const [unitId, setUnitId] = useState("");
   const [changesLabel, setChangesLabel] = useState(false);
   const [label, setLabel] = useState("");
+  const [changesClassification, setChangesClassification] = useState(false);
+  const [presetId, setPresetId] = useState("");
+  const [category, setCategory] = useState("");
+  const [deweyRange, setDeweyRange] = useState("");
   const [blocked, setBlocked] = useState<ShelfBulkBlocked[]>([]);
   const { saving, error, run } = useBulkRequest();
   const finished = blocked.length > 0;
+
+  const handlePresetChange = (nextId: string) => {
+    setPresetId(nextId);
+    const preset = DOS20_SHELF_PRESETS.find((p) => p.id === nextId);
+    if (preset) {
+      setCategory(preset.category);
+      setDeweyRange(preset.deweyRange);
+    }
+  };
 
   const handleSave = () =>
     run(
@@ -370,6 +384,12 @@ export function EditShelvesDialog({
         changes: {
           ...(unitId ? { libraryUnitId: unitId } : {}),
           ...(changesLabel ? { label } : {}),
+          ...(changesClassification
+            ? {
+                category: category.trim() || null,
+                deweyRange: deweyRange.trim() || null,
+              }
+            : {}),
         },
       },
       (done) => {
@@ -453,6 +473,87 @@ export function EditShelvesDialog({
               />
             )}
           </div>
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 text-sm font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="shelf-edit-category-toggle"
+                checked={changesClassification}
+                disabled={saving}
+                onChange={(event) =>
+                  setChangesClassification(event.target.checked)
+                }
+              />
+              Kategori ve Dewey aralığını değiştir
+            </label>
+            {changesClassification && (
+              <div className="space-y-2 pl-6">
+                <div>
+                  <label
+                    htmlFor="shelf-edit-preset"
+                    className="block text-xs font-semibold mb-1"
+                  >
+                    DOS 20 Hazır Bölüm
+                  </label>
+                  <select
+                    id="shelf-edit-preset"
+                    data-testid="shelf-edit-preset-select"
+                    value={presetId}
+                    disabled={saving}
+                    onChange={(event) => handlePresetChange(event.target.value)}
+                    className="farabi-input w-full rounded px-3 py-1.5 text-sm"
+                  >
+                    <option value="">Özel giriş veya hazır bölüm seçin…</option>
+                    {DOS20_SHELF_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {`${preset.deweyRange} — ${preset.category}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="shelf-edit-category"
+                    className="block text-xs font-semibold mb-1"
+                  >
+                    Kategori
+                  </label>
+                  <input
+                    id="shelf-edit-category"
+                    type="text"
+                    data-testid="shelf-edit-category-input"
+                    value={category}
+                    maxLength={80}
+                    disabled={saving}
+                    onChange={(event) => setCategory(event.target.value)}
+                    placeholder="Boş bırakılırsa kategori silinir"
+                    className="farabi-input w-full rounded px-3 py-1.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="shelf-edit-dewey"
+                    className="block text-xs font-semibold mb-1"
+                  >
+                    Dewey Aralığı
+                  </label>
+                  <input
+                    id="shelf-edit-dewey"
+                    type="text"
+                    data-testid="shelf-edit-dewey-input"
+                    value={deweyRange}
+                    maxLength={120}
+                    spellCheck={false}
+                    autoCorrect="off"
+                    disabled={saving}
+                    onChange={(event) => setDeweyRange(event.target.value)}
+                    placeholder="Örn. 810-819 veya 810-819, 894.35"
+                    className="farabi-input w-full rounded px-3 py-1.5 text-sm font-mono"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </>
       )}
 
@@ -471,7 +572,9 @@ export function EditShelvesDialog({
           <button
             type="button"
             onClick={() => void handleSave()}
-            disabled={saving || (!unitId && !changesLabel)}
+            disabled={
+              saving || (!unitId && !changesLabel && !changesClassification)
+            }
             data-testid="shelf-edit-save"
             className={`farabi-btn-primary ${BUTTON}`}
           >

@@ -250,6 +250,10 @@ async function updateShelves(
     .set({
       ...(unitId !== undefined ? { libraryUnitId: unitId } : {}),
       ...(changes.label !== undefined ? { label: changes.label || null } : {}),
+      ...(changes.category !== undefined ? { category: changes.category } : {}),
+      ...(changes.deweyRange !== undefined
+        ? { deweyRange: changes.deweyRange }
+        : {}),
       updatedAt: new Date(),
     })
     .where(ownShelves(schoolId, updated));

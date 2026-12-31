@@ -14,6 +14,23 @@ interface KioskShelfViewProps {
 export function KioskShelfView({ schoolCode, schoolName, shelf }: KioskShelfViewProps) {
   return (
     <div className="space-y-6">
+      {shelf.shelfCategory && (
+        <div
+          data-testid="kiosk-shelf-category-banner"
+          className="farabi-sheet px-4 py-2.5 flex flex-wrap items-center gap-2 text-sm"
+        >
+          <span
+            className="rounded px-2 py-0.5 text-xs font-extrabold font-mono tabular-nums"
+            style={{
+              backgroundColor: "var(--farabi-primary)",
+              color: "var(--farabi-on-primary)",
+            }}
+          >
+            {shelf.shelfCode}
+          </span>
+          <span className="font-semibold">{shelf.shelfCategory}</span>
+        </div>
+      )}
       <ShelfSection
         testId="kiosk-shelf-available"
         title="Bu Rafta Mevcut"

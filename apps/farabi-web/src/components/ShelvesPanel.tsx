@@ -6,7 +6,11 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import type { LibraryUnitDto, ShelfLocationDto } from "@farabi/shared";
+import {
+  DOS20_SHELF_PRESETS,
+  type LibraryUnitDto,
+  type ShelfLocationDto,
+} from "@farabi/shared";
 import {
   batchCreateShelvesGrid,
   createShelf,
@@ -21,7 +25,12 @@ import {
   MoveCopiesDialog,
 } from "./ShelfBulkDialogs";
 import { PlaceOnShelfDialog } from "./PlaceOnShelfDialog";
-import { filterShelves, ShelfList, type ShelfFilter } from "./ShelfList";
+import {
+  filterShelves,
+  ShelfList,
+  type ShelfEditDraft,
+  type ShelfFilter,
+} from "./ShelfList";
 
 const ROW_LETTERS = Array.from({ length: 26 }, (_, i) =>
   String.fromCharCode(65 + i),
@@ -46,10 +55,14 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
   const [startCol, setStartCol] = useState(1);
   const [endCol, setEndCol] = useState(4);
   const [labelPrefix, setLabelPrefix] = useState("");
+  const [batchPresetId, setBatchPresetId] = useState("");
   const [batching, setBatching] = useState(false);
 
   const [singleCode, setSingleCode] = useState("");
   const [singleLabel, setSingleLabel] = useState("");
+  const [singlePresetId, setSinglePresetId] = useState("");
+  const [singleCategory, setSingleCategory] = useState("");
+  const [singleDeweyRange, setSingleDeweyRange] = useState("");
   const [creatingSingle, setCreatingSingle] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
@@ -110,6 +123,7 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
     setErrorMessage(null);
     setFeedbackMessage(null);
     try {
+      const batchPreset = DOS20_SHELF_PRESETS.find((p) => p.id === batchPresetId);
       const res = await batchCreateShelvesGrid({
         libraryUnitId: selectedUnitId,
         startRow,
@@ -117,11 +131,18 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
         startCol,
         endCol,
         labelPrefix: labelPrefix.trim() || undefined,
+        ...(batchPreset
+          ? {
+              category: batchPreset.category,
+              deweyRange: batchPreset.deweyRange,
+            }
+          : {}),
       });
       setFeedbackMessage(
         `${res.createdCount} yeni raf oluşturuldu${res.skippedCount > 0 ? `, ${res.skippedCount} mevcut raf atlandı` : ""}.`,
       );
       setLabelPrefix("");
+      setBatchPresetId("");
       await loadShelves();
     } catch (err) {
       setErrorMessage(
@@ -129,6 +150,15 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
       );
     } finally {
       setBatching(false);
+    }
+  };
+
+  const handleSinglePresetChange = (presetId: string) => {
+    setSinglePresetId(presetId);
+    const preset = DOS20_SHELF_PRESETS.find((p) => p.id === presetId);
+    if (preset) {
+      setSingleCategory(preset.category);
+      setSingleDeweyRange(preset.deweyRange);
     }
   };
 
@@ -146,9 +176,14 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
         libraryUnitId: selectedUnitId,
         code: singleCode,
         label: singleLabel.trim() || null,
+        category: singleCategory.trim() || null,
+        deweyRange: singleDeweyRange.trim() || null,
       });
       setSingleCode("");
       setSingleLabel("");
+      setSinglePresetId("");
+      setSingleCategory("");
+      setSingleDeweyRange("");
       setFeedbackMessage("Yeni raf eklendi.");
       await loadShelves();
     } catch (err) {
@@ -167,14 +202,23 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
     );
   };
 
-  const handleSaveLabel = async (shelf: ShelfLocationDto, label: string) => {
+  const handleSaveShelfDetails = async (
+    shelf: ShelfLocationDto,
+    draft: ShelfEditDraft,
+  ) => {
     setErrorMessage(null);
     try {
-      replaceShelf(await updateShelf(shelf.id, { label: label.trim() || null }));
+      const updated = await updateShelf(shelf.id, {
+        label: draft.label.trim() || null,
+        category: draft.category.trim() || null,
+        deweyRange: draft.deweyRange.trim() || null,
+      });
+      replaceShelf(updated);
+      setFeedbackMessage(`${updated.code} rafı güncellendi.`);
       return true;
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : "Raf etiketi güncellenemedi.",
+        err instanceof Error ? err.message : "Raf bilgileri güncellenemedi.",
       );
       return false;
     }
@@ -417,23 +461,47 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
                 />
               </div>
             </div>
-            <div className="flex flex-wrap gap-2 items-center">
-              <input
-                type="text"
-                aria-label="Etiket öneki (isteğe bağlı)"
-                value={labelPrefix}
-                onChange={(e) => setLabelPrefix(e.target.value)}
-                placeholder="İsteğe bağlı etiket öneki (örn. Edebiyat)"
-                className="farabi-input flex-1 min-w-40 rounded px-2.5 py-1.5 text-xs"
-              />
-              <button
-                type="submit"
-                disabled={batching}
-                data-testid="shelf-batch-submit"
-                className="farabi-btn-primary rounded px-3.5 py-1.5 text-xs font-bold cursor-pointer"
-              >
-                {batching ? "Oluşturuluyor..." : "Raf Dizisi Oluştur"}
-              </button>
+            <div className="space-y-2">
+              <div>
+                <label
+                  htmlFor="shelf-batch-preset-select"
+                  className="block text-[11px] font-semibold mb-1"
+                >
+                  DOS 20 Hazır Bölüm (İsteğe bağlı)
+                </label>
+                <select
+                  id="shelf-batch-preset-select"
+                  value={batchPresetId}
+                  onChange={(e) => setBatchPresetId(e.target.value)}
+                  data-testid="shelf-batch-preset-select"
+                  className="farabi-input w-full rounded px-2.5 py-1.5 text-xs"
+                >
+                  <option value="">Bölüm seçmeden oluştur</option>
+                  {DOS20_SHELF_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {`${preset.deweyRange} — ${preset.category}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap gap-2 items-center">
+                <input
+                  type="text"
+                  aria-label="Etiket öneki (isteğe bağlı)"
+                  value={labelPrefix}
+                  onChange={(e) => setLabelPrefix(e.target.value)}
+                  placeholder="İsteğe bağlı etiket öneki (örn. Edebiyat)"
+                  className="farabi-input flex-1 min-w-40 rounded px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={batching}
+                  data-testid="shelf-batch-submit"
+                  className="farabi-btn-primary rounded px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  {batching ? "Oluşturuluyor..." : "Raf Dizisi Oluştur"}
+                </button>
+              </div>
             </div>
           </form>
 
@@ -442,7 +510,7 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
             onSubmit={handleSingleCreate}
             className="farabi-sheet p-4 flex flex-col justify-between gap-3"
           >
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="text-sm font-bold">Tekil Raf Ekle</div>
                 {selectedUnitName && (
@@ -475,17 +543,78 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
                 </div>
                 <div>
                   <label
+                    htmlFor="shelf-single-preset-select"
+                    className="block text-[11px] font-semibold mb-1"
+                  >
+                    DOS 20 Hazır Bölüm
+                  </label>
+                  <select
+                    id="shelf-single-preset-select"
+                    value={singlePresetId}
+                    onChange={(e) => handleSinglePresetChange(e.target.value)}
+                    data-testid="shelf-single-preset-select"
+                    className="farabi-input w-full rounded px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">Özel giriş veya hazır bölüm seçin…</option>
+                    {DOS20_SHELF_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {`${preset.deweyRange} — ${preset.category}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="shelf-single-category-input"
+                    className="block text-[11px] font-semibold mb-1"
+                  >
+                    Kategori / Bölüm
+                  </label>
+                  <input
+                    id="shelf-single-category-input"
+                    type="text"
+                    maxLength={80}
+                    value={singleCategory}
+                    onChange={(e) => setSingleCategory(e.target.value)}
+                    placeholder="Örn. Türk Edebiyatı"
+                    data-testid="shelf-single-category-input"
+                    className="farabi-input w-full rounded px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="shelf-single-dewey-input"
+                    className="block text-[11px] font-semibold mb-1"
+                  >
+                    Dewey Aralığı
+                  </label>
+                  <input
+                    id="shelf-single-dewey-input"
+                    type="text"
+                    maxLength={120}
+                    spellCheck={false}
+                    autoCorrect="off"
+                    value={singleDeweyRange}
+                    onChange={(e) => setSingleDeweyRange(e.target.value)}
+                    placeholder="Örn. 810-819 veya 810-819, 894.35"
+                    data-testid="shelf-single-dewey-input"
+                    className="farabi-input w-full rounded px-2.5 py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label
                     htmlFor="shelf-single-label-input"
                     className="block text-[11px] font-semibold mb-1"
                   >
-                    Bölüm / Konu Etiketi
+                    Raf Notu / Etiketi (İsteğe bağlı)
                   </label>
                   <input
                     id="shelf-single-label-input"
                     type="text"
+                    maxLength={120}
                     value={singleLabel}
                     onChange={(e) => setSingleLabel(e.target.value)}
-                    placeholder="Örn. Türk Edebiyatı"
+                    placeholder="Örn. Pencere Kenarı 2. Sıra"
                     data-testid="shelf-single-label-input"
                     className="farabi-input w-full rounded px-2.5 py-1.5 text-xs"
                   />
@@ -519,11 +648,11 @@ export function ShelvesPanel({ units, canMutate }: ShelvesPanelProps) {
         }}
         onSelectionChange={setSelectedIds}
         onToggleActive={(shelf) => void handleToggleActive(shelf)}
-        onSaveLabel={handleSaveLabel}
+        onSaveDetails={handleSaveShelfDetails}
       />
 
-      {/* Stays at the bottom of the screen, so messages and actions are in sight in a long list. */}
-      <div className="sticky bottom-0 z-20 space-y-2">
+      {/* Stays slightly above the bottom edge of the screen so messages and actions stay fully in view without sub-pixel clipping on phones. */}
+      <div className="sticky bottom-2 z-20 space-y-2">
         {errorMessage && (
           <div
             role="alert"

@@ -373,6 +373,7 @@ export const circulationCopySummaryDtoSchema = z.object({
   loanStatus: z.enum(COPY_LOAN_STATUSES),
   condition: z.enum(COPY_CONDITIONS),
   shelfLocation: copyShelfLocationRefSchema.nullable().optional(),
+  suggestedShelf: copyShelfLocationRefSchema.nullable().optional(),
   updatedAt: z.string(),
 });
 
