@@ -9,7 +9,7 @@ import {
   coverDesign,
 } from "../lib/generated-cover";
 
-export type BookCoverSize = "sm" | "md" | "lg";
+export type BookCoverSize = "xs" | "sm" | "md" | "lg";
 
 interface BookProps {
   /** Decides, with the title and author as a stand-in, what a generated cover looks like. */
@@ -46,8 +46,20 @@ const SIZE_STYLES: Record<
     author: string;
     school: string;
     stamp: string;
+    compact?: boolean;
   }
 > = {
+  xs: {
+    box: "w-10 h-[60px]",
+    width: 40,
+    height: 60,
+    band: "",
+    title: "",
+    author: "",
+    school: "",
+    stamp: "",
+    compact: true,
+  },
   sm: {
     box: "w-14 h-[84px]",
     width: 56,
@@ -186,8 +198,10 @@ function ImageCover({
         data-testid="book-cover-image"
       />
       {/* Subtle left cloth-bound spine crease */}
-      <span className="farabi-cover-spine absolute inset-y-0 left-0 w-1.5 border-r border-black/15 pointer-events-none" />
-      {loaded && dewey.label !== "—" && (
+      <span
+        className={`farabi-cover-spine absolute inset-y-0 left-0 border-r border-black/15 pointer-events-none ${styles.compact ? "w-1" : "w-1.5"}`}
+      />
+      {loaded && !styles.compact && dewey.label !== "—" && (
         <span
           className={`absolute bottom-1 right-1 rounded-sm px-1 py-0.5 font-mono font-bold tabular-nums leading-none pointer-events-none ${styles.stamp}`}
           style={{
@@ -203,7 +217,7 @@ function ImageCover({
   );
 }
 
-/** Strip, white band and art, in 3, 34 and 63 percent of the height. */
+/** Strip, white band and art, in 3, 34 and 63 percent of the height (compact omits micro-text). */
 function GeneratedCoverBody({ materialId, title, author, schoolName, size = "md" }: BookProps) {
   const { palette, pattern, mirrored } = coverDesign({ materialId, title, author });
   const styles = SIZE_STYLES[size];
@@ -214,29 +228,37 @@ function GeneratedCoverBody({ materialId, title, author, schoolName, size = "md"
       className="absolute inset-0 flex flex-col"
       style={{ backgroundColor: palette.primary }}
     >
-      <div
-        className={`mt-[4.5%] h-[34%] shrink-0 flex flex-col justify-center gap-px overflow-hidden ${styles.band}`}
-        style={{ backgroundColor: COVER_PAPER }}
-      >
-        <span
-          className={`shrink-0 font-bold ${clamped} ${styles.title}`}
-          style={{ color: COVER_INK.title }}
+      {styles.compact ? (
+        <div
+          className="mt-[5%] h-[20%] shrink-0"
+          style={{ backgroundColor: COVER_PAPER }}
+        />
+      ) : (
+        <div
+          className={`mt-[4.5%] h-[34%] shrink-0 flex flex-col justify-center gap-px overflow-hidden ${styles.band}`}
+          style={{ backgroundColor: COVER_PAPER }}
         >
-          {title}
-        </span>
-        {author && (
           <span
-            className={`shrink-0 truncate ${styles.author}`}
-            style={{ color: COVER_INK.author }}
+            className={`shrink-0 font-bold ${clamped} ${styles.title}`}
+            style={{ color: COVER_INK.title }}
           >
-            {author}
+            {title}
           </span>
-        )}
-      </div>
+          {author && (
+            <span
+              className={`shrink-0 truncate ${styles.author}`}
+              style={{ color: COVER_INK.author }}
+            >
+              {author}
+            </span>
+          )}
+        </div>
+      )}
       <svg
         viewBox={`0 0 ${COVER_ART_WIDTH} ${COVER_ART_HEIGHT}`}
         preserveAspectRatio="xMidYMid slice"
         className="block w-full min-h-0 flex-1"
+        data-cover-pattern={pattern.name}
       >
         <path
           d={pattern.path}
@@ -246,15 +268,17 @@ function GeneratedCoverBody({ materialId, title, author, schoolName, size = "md"
           transform={mirrored ? `matrix(-1 0 0 1 ${COVER_ART_WIDTH} 0)` : undefined}
         />
       </svg>
-      {/* On its own background, whatever shape is behind it. */}
-      <span
-        className={`absolute bottom-0 right-0 max-w-[88%] text-right font-semibold leading-[1.15] ${styles.school}`}
-        style={{ backgroundColor: palette.primary, color: COVER_PAPER }}
-      >
-        <span data-testid="book-cover-school" className={`line-clamp-2 ${clamped}`}>
-          {schoolName?.trim() || FALLBACK_SCHOOL_NAME}
+      {!styles.compact && (
+        /* On its own background, whatever shape is behind it. */
+        <span
+          className={`absolute bottom-0 right-0 max-w-[88%] text-right font-semibold leading-[1.15] ${styles.school}`}
+          style={{ backgroundColor: palette.primary, color: COVER_PAPER }}
+        >
+          <span data-testid="book-cover-school" className={`line-clamp-2 ${clamped}`}>
+            {schoolName?.trim() || FALLBACK_SCHOOL_NAME}
+          </span>
         </span>
-      </span>
+      )}
     </div>
   );
 }

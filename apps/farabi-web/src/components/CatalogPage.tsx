@@ -6,9 +6,10 @@ import {
   type PaginatedMeta,
 } from "@farabi/shared";
 import { createMaterial, searchCatalog } from "../lib/inventory-client";
-import { getDeweyBadgeInfo } from "../lib/dewey-badge";
+import { materialCoverUrl } from "../lib/cover-url";
 import { EMPTY_MATERIAL_FORM, newMaterialInput } from "../lib/material-form";
 import { isAbortError } from "../lib/pagination";
+import { BookCover } from "./BookCover";
 import CameraBarcodeScannerModal from "./CameraBarcodeScannerModal";
 import { CameraIcon, SearchIcon } from "./Icons";
 import { MaterialFields } from "./MaterialFields";
@@ -309,22 +310,27 @@ export default function CatalogPage({
                 </tr>
               ) : (
                 items.map((item) => {
-                  const dewey = getDeweyBadgeInfo(item.deweyCode);
                   const hasAvailable = item.availableCopies > 0;
                   return (
                     <tr
                       key={item.schoolMaterialId}
+                      data-testid="catalog-row"
                       className="border-t"
                       style={{ borderColor: "var(--farabi-border)" }}
                     >
-                      <td className="px-3 py-2.5 min-w-0">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <span
-                            className={dewey.className}
-                            title={`Dewey: ${item.deweyCode ?? "Belirtilmemiş"} (${dewey.groupName})`}
-                          >
-                            {dewey.label}
-                          </span>
+                      <td className="px-3 py-2 min-w-0">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <BookCover
+                            materialId={item.schoolMaterialId}
+                            title={item.title}
+                            author={item.author}
+                            deweyCode={item.deweyCode}
+                            coverUrl={materialCoverUrl(
+                              item.schoolMaterialId,
+                              item,
+                            )}
+                            size="xs"
+                          />
                           <div className="min-w-0 break-words">
                             <p
                               className="font-semibold leading-snug"
