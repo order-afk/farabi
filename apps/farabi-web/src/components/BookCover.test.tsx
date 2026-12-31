@@ -39,4 +39,32 @@ describe("BookCover without an image", () => {
     expect(html).toContain('data-has-image="false"');
     expect(html).toContain("Farabi Anadolu Lisesi");
   });
+
+  it("renders compact xs thumbnail with the same palette and geometric SVG as lg, without micro-text", () => {
+    const compactHtml = render({ size: "xs" });
+    const detailHtml = render({ size: "lg" });
+    expect(compactHtml).toContain('aria-hidden="true"');
+    expect(compactHtml).toContain('data-cover-size="xs"');
+    expect(compactHtml).toContain('data-has-image="false"');
+    expect(compactHtml).toContain("w-10 h-[60px]");
+    expect(compactHtml).toContain("shrink-0");
+    expect(compactHtml).toContain("<svg");
+    expect(compactHtml).not.toContain("Işığın Çocukları");
+    expect(compactHtml).not.toContain("Sentetik Yazar");
+    expect(compactHtml).not.toContain("book-cover-school");
+    expect(compactHtml).not.toMatch(
+      /<filter|<image|<img|url\(|https?:|animate|gradient|blur/i,
+    );
+
+    const patternOf = (markup: string) =>
+      markup.match(/data-cover-pattern="([^"]+)"/)?.[1];
+    const pathOf = (markup: string) => markup.match(/<path d="([^"]+)"/)?.[1];
+    const primaryOf = (markup: string) =>
+      markup.match(/background-color:([^;"]+)/)?.[1];
+
+    expect(patternOf(compactHtml)).toBeTruthy();
+    expect(patternOf(compactHtml)).toBe(patternOf(detailHtml));
+    expect(pathOf(compactHtml)).toBe(pathOf(detailHtml));
+    expect(primaryOf(compactHtml)).toBe(primaryOf(detailHtml));
+  });
 });
