@@ -322,7 +322,13 @@ sudo ufw reload
 
 5. **Yeni sürüme güncelleme:**
 
-Proje klasörünü güncelleyip aynı kurulum komutunu tekrar çalıştırın (HTTPS kullanıyorsanız `--with-tls` bayrağını unutmayın):
+   - **Pardus masaüstünden tek tıkla güncelleme (önerilen):** Kütüphane görevlileri ve idareciler için yazdırılabilir tek sayfalık [Güncelleme Rehberi](guncelleme-rehberi.md) belgesini kullanın. Masaüstü kısayolunu bir kez kurmak için:
+     ```bash
+     bash scripts/ops/install-update-shortcut.sh
+     ```
+     Ardından masaüstündeki **FARABİ Güncelle** simgesi `scripts/ops/update-pardus.sh --pause` betiğini çalıştırır; mevcut HTTPS (`--with-tls`) ayarını otomatik algılar, güncelleme öncesi doğrulamaları ve yedeği alır, `git pull --ff-only` yapar ve servis sağlığını kontrol eder.
+
+   - **Uçbirimden güncelleme:** Proje klasörünü güncelleyip aynı kurulum komutunu tekrar çalıştırın (HTTPS kullanıyorsanız `--with-tls` bayrağını unutmayın):
 
 ```bash
 bash scripts/ops/setup-pardus.sh
@@ -374,6 +380,8 @@ bash scripts/ops/setup-pardus.sh --with-tls
 | Betik | Bayraklar | Görevi |
 | --- | --- | --- |
 | `scripts/ops/setup-pardus.sh` | `[--with-demo-seed] [--with-tls]` | Kurulum ve güvenli sürüm güncelleme |
+| `scripts/ops/update-pardus.sh` | `[--check \| --dry-run] [--yes] [--pause] [--with-tls \| --no-tls]` | Güvenli tek tıkla güncelleme (ön kontrol, ön yedek, TLS algılama, sağlık kontrolü) |
+| `scripts/ops/install-update-shortcut.sh` | `[--desktop-dir <DİZİN>] [--repo-dir <DİZİN>]` | Pardus Xfce masaüstüne **FARABİ Güncelle** kısayolunu kurar |
 | `scripts/ops/backup-db.sh` | `[--gunluk \| --etiket <ad>]` | Doğrulanmış `pg_dump` yedeği ve `.sha256` özeti üretir |
 | `scripts/ops/restore-db.sh` | `<yedek.dump> [--yes] [--guvenlik-yedegi-alma]` | Yedeği ayrı veritabanında doğrulayıp tek adımda yerine koyar |
 | `scripts/ops/setup-lan-tls.sh` | `[--ip <LAN_IP>] [--force]` | Yerel kök CA ve sunucu sertifikası üretir, `.env.lan` dosyasını günceller |
