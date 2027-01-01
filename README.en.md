@@ -201,8 +201,7 @@ Runs with Docker Desktop and WSL2 (Ubuntu). The commands are the same, with a fe
 
 ### Updating
 
-Get the new version with `git pull` and run the installation command again. The script makes a backup first; if the update
-fails, the old version starts again.
+On Pardus you can update in one click from the **FARABİ Güncelle** desktop shortcut ([one-page Update Guide](docs/guncelleme-rehberi.md), in Turkish). From a terminal you can run `bash scripts/ops/update-pardus.sh` or run `git pull` followed by the installation command. The script takes a backup first; if the update fails, the old version starts again.
 
 ## Questions
 
@@ -291,6 +290,7 @@ pnpm run screenshots:readme
 **Documents**
 
 - [Handover and operations guide](docs/devir-kilavuzu.md): for librarians and IT teachers (in Turkish)
+- [One-page update guide](docs/guncelleme-rehberi.md): printable checklist for the library PC (in Turkish)
 - [Installation on the school network](docs/lan-deployment.md): server, backups and HTTPS in detail
 - [Release notes](CHANGELOG.md)
 - [AGENTS.md](AGENTS.md): architecture rules and contribution principles

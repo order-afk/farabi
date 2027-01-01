@@ -198,8 +198,7 @@ Docker Desktop ve WSL2 (Ubuntu) ile çalışır. Komutlar aynıdır, ağ ayarı 
 
 ### Güncelleme
 
-`git pull` ile yeni sürümü alıp kurulum komutunu tekrar çalıştırın. Betik önce yedek alır; güncelleme başarısız olursa
-eski sürüm yeniden açılır.
+Pardus masaüstünde **FARABİ Güncelle** simgesiyle tek tıkla güncelleyebilirsiniz ([tek sayfalık Güncelleme Rehberi](docs/guncelleme-rehberi.md)). İsterseniz uçbirimden `bash scripts/ops/update-pardus.sh` veya `git pull` sonrası kurulum komutunu çalıştırın. Betik önce yedek alır; güncelleme başarısız olursa eski sürüm yeniden açılır.
 
 ## Sık sorulanlar
 
@@ -286,6 +285,7 @@ pnpm run screenshots:readme
 **Belgeler**
 
 - [Okul Devir ve İşletim Kılavuzu](docs/devir-kilavuzu.md): kütüphaneci ve bilişim öğretmeni için
+- [Tek Sayfalık Güncelleme Rehberi](docs/guncelleme-rehberi.md): kütüphane bilgisayarı yanına asmalık
 - [Okul ağı kurulumu](docs/lan-deployment.md): sunucu, yedek ve HTTPS ayrıntıları (İngilizce)
 - [Sürüm notları](CHANGELOG.md) (İngilizce)
 - [AGENTS.md](AGENTS.md): mimari kurallar ve katkı ilkeleri (İngilizce)
