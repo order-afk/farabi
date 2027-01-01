@@ -149,7 +149,7 @@ nginx sends the policy in `docker/nginx/security-headers.conf` with every page. 
 The server looks for missing covers at Open Library and Google Books, in the background and a few books at a time. Browsers never contact these sites.
 
 - **By ISBN**, soon after a title with an ISBN but no cover is added or imported.
-- **For all titles without a cover**, when an administrator starts "Eksik Kapakları İnternetten Tamamla" in "Ayarlar & Yedek". Titles without an ISBN are looked up by title and author, and skipped unless both clearly match; misspelled titles get no cover. Books with an ISBN come first, since most covers are found among them. Open Library allows one request per second, so 1,400 books take 25 minutes at least, and longer when it answers slowly. The job goes on when the page is closed, continues after a restart, and can be paused or cancelled.
+- **For all titles without a cover**, when an administrator clicks **"Eksik Kapakları Ara"** under "Eksik Kapakları İnternetten Tamamla" in "Ayarlar & Yedek". Titles without an ISBN are looked up by title and author, and skipped unless both clearly match; misspelled titles get no cover. Books with an ISBN come first, since most covers are found among them. Open Library allows one request per second, so 1,400 books take 25 minutes at least, and longer when it answers slowly. The job goes on when the page is closed, continues after a restart, and can be paused or cancelled.
 
 It sends only the ISBN, or the title and author, and nothing about students or the school. Covers are checked, stored in the database and served by FARABİ itself. Covers that staff uploaded or removed are never changed.
 
@@ -281,5 +281,5 @@ Kamera izninin uyarısız açılması için `docker/tls/farabi-lan-ca.crt` dosya
 - **Android:** `Ayarlar → Güvenlik → Şifreleme ve kimlik bilgileri → Sertifika yükle → CA sertifikası` yolunu izleyerek `farabi-lan-ca.crt` dosyasını seçin.
 - **Pardus / Debian:** Dosyayı `/usr/local/share/ca-certificates/farabi-lan-ca.crt` konumuna kopyalayıp `sudo update-ca-certificates` komutunu çalıştırın (Chrome/Chromium için gerekirse Ayarlar → Gizlilik ve güvenlik → Güvenlik → Sertifikaları yönet bölümünden **Yetkililer** sekmesine ekleyin).
 
-Kurulum tamamlandıktan sonra `https://<LAN_IP>:8443` adresinden bağlanıp Dolaşım Masası ve Katalog sayfalarındaki **Kamera** düğmesini kullanabilirsiniz.
+Kurulum tamamlandıktan sonra `https://<LAN_IP>:8443` adresinden bağlanıp **Dolaşım Masası**, **Katalog** (eser ekleme/düzenleme dahil), **Barkod Sorgu**, **Kitapları Rafa Yerleştir** ve **Envanter Sayımı** ekranlarındaki **Kamera** düğmesini kullanabilirsiniz.
 

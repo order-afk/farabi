@@ -48,6 +48,19 @@ yerini alır. Kitaplar, market kasasındaki gibi barkod okutularak verilir ve ge
 
 İlk pilot kurulumu Farabi Anadolu Lisesi (Düzce) için hazırlandı.
 
+### Sunucu Gerekmez — Mevcut Kütüphane Bilgisayarına Kurulur
+
+Ayrı bir sunucu, bulut aboneliği ya da yeni bilgisayar almak gerekmez. FARABİ doğrudan okuldaki **mevcut kütüphane
+bilgisayarına** (Pardus / Linux ya da Docker Desktop + WSL2 ile Windows) kurulur ve günlük kullanımda **internetsiz** çalışır:
+
+- **Eski donanımda kanıtlandı:** Toplam yaklaşık 1,3 GB bellek sınırı ve 64 MB ekran kartı belleğiyle (VRAM) uyumludur.
+  2008 model Intel Core 2 Duo işlemcili, 4 GB DDR2 bellekli, mekanik sabit diskli (HDD) ve Pardus 25.2 Xfce kurulu
+  kütüphane bilgisayarında çalışması doğrulanmıştır.
+- **MEB ağında kolay Docker kurulumu:** Okul ağında dış Docker depoları 503 veya SSL engeline takılırsa Docker doğrudan
+  Pardus'un kendi deposundan kurulur: `sudo apt install -y docker.io docker-compose`
+- **İsteğe bağlı okul ağı paylaşımı:** Aynı ağdaki diğer bilgisayar ve tabletler, kütüphane bilgisayarının yerel IP
+  adresiyle Raf Bulucu'yu veya görevli ekranlarını açabilir; ayrı bir sunucu makineye ihtiyaç duyulmaz.
+
 ## Nasıl çalışır?
 
 Bir kitabı ödünç vermek iki okutma sürer:
@@ -125,17 +138,18 @@ göstermez**.
 
 | Özellik | Ne yapar |
 |---|---|
-| **Hazır listeyle başlama** | Kitapları MEB'in ya da okulun kendi Excel listesinden, öğrencileri e-Okul listesinden alır. Aktarmadan önce ne olacağını gösterir. |
-| **Kart ve etiket** | Öğrenci kartı, kitap etiketi ve raf etiketini A4 sayfada PDF olarak hazırlar. |
+| **Hazır listeyle başlama** | Kitapları MEB'in ya da okulun kendi Excel başlıklarıyla, öğrencileri e-Okul listesinden alır. Aktarmadan önce önizleme gösterir; eser bilgileri sonradan düzenlenebilir. |
+| **Kart ve etiket** | Öğrenci kartı, kitap barkod etiketi ve güncellenmiş A4 3×5 QR raf etiketlerini PDF olarak hazırlar. |
 | **Rezervasyon** | Ödünçteki kitap için sıra tutar. Kitap dönünce sıradaki öğrenciye ayrılır. |
 | **Süre ve sınır** | Ödünç süresini, süre uzatmayı ve kişi başına kitap sayısını okul belirler. Öğretmenlerin ayrı sınırı vardır. |
-| **Raf düzeni** | Etiketler art arda okutularak kitaplar rafa yerleştirilir; bir raftaki bütün kitaplar tek seferde başka rafa geçirilir. |
-| **Sayım** | Raflar okutularak sayılır; eksik, yanlış rafta ya da kayıtsız kitaplar ayrı ayrı listelenir. |
-| **Hasar ve kayıp** | Hasarlı kitabın onarımı izlenir, kaybolan kitap öğrencinin üzerinden düşülür, bulunursa geri alınır. |
+| **Raf düzeni ve DOS 20** | Standart Türkçe DOS 20 raf kategorileri (`810–819` Türk Edebiyatı, `820–899` Dünya Edebiyatı, `000–999`), otomatik Dewey raf önerisi, etiket okutarak rafa yerleştirme ve “Başka Rafa Taşı”. |
+| **Teneffüs raf bulucu (Kiosk)** | Giriş gerektirmeden kategoriye veya ada göre kitap arar; kimin ödünç aldığını göstermez. |
+| **Envanter sayımı** | Raflar barkodla sayılır; eksik, yanlış rafta ya da kayıtsız kitaplar ayrılır ve çevrimdışı Türkçe A4 PDF rapor alınır (`school_admin` ve `librarian`). |
+| **Hasar, onarım ve kayıp** | Hasarlı kitabın onarım süreci izlenir, çevrimdışı Türkçe A4 PDF rapor alınır (`school_admin` ve `librarian`); kaybolan kitap öğrencinin üzerinden düşülür, bulunursa geri alınır. |
 | **Raporlar** | Gecikenler ve dönem sonu iade edilmemiş kitaplar Excel, Ayın Okurları belgesi PDF olarak alınır. |
-| **Görevli hesapları** | Yönetici, kütüphaneci ve görevli öğrenci yalnızca kendi işinin ekranlarını görür. |
-| **Kitap kapakları** | Eksik kapakları sunucu internette arar, bulamazsa kendisi çizer. |
-| **Yedek** | Sunucu her gün kendiliğinden yedek alır, 14 gün saklar. |
+| **Görevli hesapları** | Yönetici, kütüphaneci ve görevli öğrenci yalnızca kendi işinin ekranlarını görür. En az 2 yönetici önerilir; son yönetici kilitlenirse sunucudan parola kurtarılabilir. |
+| **Kitap kapakları** | Katalog listesinde gerçek kapak veya geometrik SVG kapak doğrudan görünür. Eksik kapaklar internetten aranır, bulunamazsa kendiliğinden çizilir. |
+| **Otomatik yedek** | `farabi-backup` servisi crontab gerektirmeden her gün kendiliğinden yedek alır ve 14 gün saklar. |
 
 **Bilmeniz gereken sınırlar:**
 
@@ -150,12 +164,12 @@ göstermez**.
 
 Kurulumu bir kez, tercihen okulun bilişim öğretmeni yapar. Sonrasında herkes yalnızca tarayıcı kullanır.
 
-**Gerekenler:** okul ağına bağlı, kütüphane açıkken açık duran bir bilgisayar (Pardus 23, Debian 12 ya da Windows),
+**Gerekenler:** kütüphane açıkken açık duran mevcut bir bilgisayar (Pardus 23/25, Debian 12 ya da Windows),
 kurulum sırasında internet, bir yazıcı ve USB barkod okuyucu.
 
-### Pardus 23 ve Debian 12
+### Pardus 23 / 25 ve Debian 12
 
-1. [Docker'ı kurun](docs/devir-kilavuzu.md#a-pardus-23--debian-12--linux) (kopyalanacak komutlar kılavuzdadır).
+1. [Docker'ı kurun](docs/devir-kilavuzu.md#a-pardus-23--debian-12--linux) (MEB ağında dış Docker deposu 503 veya SSL hatası verirse doğrudan `sudo apt install -y docker.io docker-compose` kullanabilirsiniz).
 2. FARABİ'yi indirip kurun:
 
    ```bash
@@ -248,7 +262,7 @@ sınırlıdır.
 | `apps/farabi-api` | Fastify, TypeScript, Drizzle ORM, PostgreSQL 16, Zod; PDF ve Excel üretimi |
 | `apps/farabi-web` | React, Vite, Tailwind CSS; dış yazı tipi, CDN ve sürekli animasyon yok |
 | `packages/farabi-shared` | Ortak şemalar, barkod ve ISBN kuralları |
-| `database` | Sıralı SQL geçişleri ve sentetik örnek veri |
+| `database` | Sıralı SQL geçişleri (`0000`–`0017`) ve sentetik örnek veri |
 | `scripts/ops` | Kurulum, yedek, geri yükleme ve HTTPS betikleri |
 
 Node.js 22 veya üzeri, pnpm 9.15 veya üzeri ve Docker Compose gerekir:
