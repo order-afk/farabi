@@ -49,6 +49,18 @@ the record.
 
 The first pilot installation was prepared for Farabi Anadolu Lisesi, a high school in Düzce, Türkiye.
 
+### No Dedicated Server Needed — Runs on Your Library PC
+
+You do not need a separate server, cloud hosting, or modern hardware. FARABİ installs directly on the school's **existing
+library PC** (Pardus / Linux, or Windows with Docker Desktop + WSL2) and runs **offline** for daily library work:
+
+- **Proven on older school hardware:** Capped at ~1.3 GB RAM total and compatible with 64 MB VRAM; verified on a 2008 Intel
+  Core 2 Duo, 4 GB DDR2 RAM, mechanical HDD, running Pardus 25.2 Xfce.
+- **MEB network friendly:** Where external Docker repositories hit 503 or SSL blocks on MEB school networks, Docker installs
+  directly from Pardus's own repository: `sudo apt install -y docker.io docker-compose`
+- **Optional LAN sharing:** Other school PCs and tablets on the same local network can open the Kiosk or staff screens via
+  the library PC's local IP, with no separate server machine required.
+
 ## How it works
 
 Lending a book takes two scans:
@@ -129,17 +141,18 @@ Lending and returning happen on one screen. Without a barcode reader, the school
 
 | Feature | What it does |
 |---|---|
-| **Starts from your lists** | Imports books from the Ministry's Excel layout (MEB) or the school's own list, and students from an e-Okul list. A preview shows what will happen first. |
-| **Cards and labels** | Prepares student cards, book labels and shelf labels as A4 PDFs. |
+| **Starts from your lists** | Imports books from the Ministry's Excel layout (MEB) or custom school headers, and students from e-Okul. Shows a preview first; book metadata can be edited afterwards. |
+| **Cards and labels** | Prepares student cards, book barcode labels and updated A4 3×5 QR shelf stickers as PDFs. |
 | **Reservations** | Keeps a queue for a book on loan. When it comes back, it is held for the next student. |
 | **Periods and limits** | The school sets the loan period, renewals and the number of books per person. Teachers have a limit of their own. |
-| **Shelves** | Books are put on a shelf by scanning their labels one after another; all books of a shelf move to another one in one go. |
-| **Stocktaking** | Shelves are counted by scanning; missing, misplaced and unregistered books are listed separately. |
-| **Damage and loss** | Tracks the repair of a damaged book. A lost book leaves the student's account and can be restored when it turns up. |
-| **Reports** | Late books and books not returned by the end of term as Excel files, the award for the readers of the month as a PDF. |
-| **Staff accounts** | Administrators, librarians and duty students each see only the screens of their job. |
-| **Book covers** | The server looks for missing covers online and draws its own when it finds none. |
-| **Backups** | The server makes a backup every day by itself and keeps it for 14 days. |
+| **Shelves and DOS 20** | Standardized Turkish DOS 20 shelf categories (`810–819` Turkish Literature, `820–899` World Literature, `000–999`), automatic Dewey shelf suggestions, scan-to-shelf placement, and “Move to Another Shelf”. |
+| **Shelf locator (Kiosk)** | Login-free browsing by category or title; never shows who borrowed a book. |
+| **Physical inventory** | Barcode stocktaking sessions list missing, misplaced and unregistered books with offline Turkish A4 PDF reports (`school_admin` and `librarian`). |
+| **Damage, repair and loss** | Tracks damaged book repairs with offline Turkish A4 PDF reports (`school_admin` and `librarian`). Lost books leave the student's account and can be restored if found. |
+| **Reports** | Late books and end-of-term unreturned books as Excel files, the readers-of-the-month award as a PDF. |
+| **Staff accounts** | Administrators, librarians and duty students each see only their own screens. Keep at least two administrators; a server CLI recovers access if locked out. |
+| **Book covers** | Catalog list shows cover thumbnails directly (cached cover or deterministic geometric SVG fallback). Missing covers are fetched online when available. |
+| **Automatic backups** | `farabi-backup` takes a daily backup automatically without crontab and keeps it for 14 days. |
 
 **Limits to know about:**
 
@@ -155,12 +168,12 @@ Lending and returning happen on one screen. Without a barcode reader, the school
 Somebody at ease with a terminal, ideally the school's IT teacher, installs it once. After that, everybody only uses a
 browser.
 
-**You need:** a computer on the school network that is on while the library is open (Pardus 23, Debian 12 or Windows), the
+**You need:** your existing library PC that is on while the library is open (Pardus 23/25, Debian 12 or Windows), the
 internet during installation, a printer and a USB barcode reader.
 
-### Pardus 23 and Debian 12
+### Pardus 23 / 25 and Debian 12
 
-1. [Install Docker](docs/lan-deployment.md#1-prerequisites-pardus-23--debian-12) (the guide has the commands to copy).
+1. [Install Docker](docs/lan-deployment.md#1-prerequisites-pardus-23--debian-12) (if external Docker repos return 503 or SSL errors on a MEB school network, use `sudo apt install -y docker.io docker-compose`).
 2. Download and install FARABİ:
 
    ```bash
@@ -254,7 +267,7 @@ memory in total.
 | `apps/farabi-api` | Fastify, TypeScript, Drizzle ORM, PostgreSQL 16, Zod; PDF and Excel output |
 | `apps/farabi-web` | React, Vite, Tailwind CSS; no external fonts, CDN or continuous animations |
 | `packages/farabi-shared` | Shared schemas, barcode and ISBN rules |
-| `database` | Ordered SQL migrations and synthetic sample data |
+| `database` | Ordered SQL migrations (`0000`–`0017`) and synthetic sample data |
 | `scripts/ops` | Installation, backup, restore and HTTPS scripts |
 
 Requires Node.js 22 or later, pnpm 9.15 or later and Docker Compose:

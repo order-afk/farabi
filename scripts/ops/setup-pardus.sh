@@ -48,6 +48,11 @@ Pardus 23 / Debian 12 üzerinde kurulum için şu komutları çalıştırın:
   sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   sudo usermod -aG docker "$USER"
 
+Not (Pardus 25 / trixie veya MEB ağı): Dış Docker deposu 503 ya da SSL hatası verirse doğrudan
+Pardus'un kendi deposundan kurabilirsiniz:
+
+  sudo apt install -y docker.io docker-compose
+
 Kurulumdan sonra oturumu kapatıp yeniden açın ve bu betiği tekrar çalıştırın.
 EOF
   exit 1
